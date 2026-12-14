@@ -1,9 +1,8 @@
 #pragma once
 
-// The app's look: the Fusion style with 590Ctrl's own colours and flat
-// controls, in a light and a dark version chosen under View > Appearance.
-
-enum class Appearance { System, Light, Dark };
+// The Fusion style with the palettes available under View > Appearance.
+// Keep the existing values stable because they are stored in QSettings.
+enum class Appearance { System, Light, Dark, HomeAssistantDark, HomeAssistantLight };
 Appearance currentAppearance();
 void applyAppearance(Appearance appearance);
 void saveAppearance(Appearance appearance);

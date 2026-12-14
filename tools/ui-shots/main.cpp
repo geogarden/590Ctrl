@@ -1,4 +1,4 @@
-// ui-shots <output folder>
+// ui-shots <output folder> [--home-assistant]
 //
 // Renders 590Ctrl's main window to PNG files: both arrangements, each tab,
 // light and dark. It runs on the built-in simulator with settings kept in the
@@ -35,8 +35,9 @@ void wait(int ms)
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
-    if (argc < 2) {
-        qWarning("usage: ui-shots <output folder>");
+    const bool homeAssistant = argc == 3 && QString::fromLocal8Bit(argv[2]) == QStringLiteral("--home-assistant");
+    if (argc < 2 || (argc > 2 && !homeAssistant)) {
+        qWarning("usage: ui-shots <output folder> [--home-assistant]");
         return 2;
     }
     const QDir out(QString::fromLocal8Bit(argv[1]));
@@ -57,7 +58,10 @@ int main(int argc, char *argv[])
     const Tab tabs[] = {{"cw", 0}, {"qrz", 1}, {"equalizer", 2}, {"menu", 3}, {"setup", 4}};
 
     for (const bool dark : {true, false}) {
-        applyAppearance(dark ? Appearance::Dark : Appearance::Light);
+        const Appearance appearance = homeAssistant ? (dark ? Appearance::HomeAssistantDark : Appearance::HomeAssistantLight)
+                                                     : (dark ? Appearance::Dark : Appearance::Light);
+        saveAppearance(appearance);
+        applyAppearance(appearance);
         MainWindow window;
         window.show();
         window.connectSimulator();

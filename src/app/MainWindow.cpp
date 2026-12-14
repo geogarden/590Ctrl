@@ -326,12 +326,14 @@ MainWindow::MainWindow(QWidget *parent)
     m_tabsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
     viewMenu->addSeparator();
 
-    // Light or dark, applied live and remembered.
+    // Appearance changes are applied live and remembered.
     QMenu *appearanceMenu = viewMenu->addMenu(tr("Appearance"));
     auto *appearanceGroup = new QActionGroup(this);
     for (auto [appearance, label] : {std::pair{Appearance::System, tr("System")},
                                      std::pair{Appearance::Light, tr("Light")},
-                                     std::pair{Appearance::Dark, tr("Dark")}}) {
+                                     std::pair{Appearance::Dark, tr("Dark")},
+                                     std::pair{Appearance::HomeAssistantDark, tr("Home Assistant Dark")},
+                                     std::pair{Appearance::HomeAssistantLight, tr("Home Assistant Light")}}) {
         QAction *action = appearanceMenu->addAction(label);
         action->setCheckable(true);
         action->setChecked(appearance == currentAppearance());
