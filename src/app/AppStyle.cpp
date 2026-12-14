@@ -154,20 +154,48 @@ private:
 struct Theme
 {
     const char *window, *panel, *control, *line, *text, *dim, *accent, *base, *red, *green, *disabled, *mid;
+    const char *onAccent = "#FFFFFF";
+    const char *onRed = "#FFFFFF";
 };
 constexpr Theme kDark{"#0F1115", "#171A21", "#222733", "#2C3240", "#E6E8EB", "#8A93A3",
                       "#3B82F6", "#0A0C10", "#E5484D", "#2FBF71", "#5B6370", "#4A5262"};
 constexpr Theme kLight{"#EEF0F3", "#FFFFFF", "#E9ECF1", "#D0D5DD", "#1B1F27", "#667085",
                        "#2563EB", "#FFFFFF", "#D93A3F", "#1E9E5A", "#A0A7B4", "#B4BBC6"};
 
+constexpr Theme kHomeAssistantDark{"#10171F", "#1A2530", "#253442", "#354858", "#EDF6FA", "#9EB4C3",
+                                   "#53CEF3", "#131E27", "#FF5965", "#52D69A", "#8195A3", "#506678",
+                                   "#08232E", "#30080C"};
+constexpr Theme kHomeAssistantLight{"#EAF1F5", "#FFFFFF", "#EDF4F7", "#C9D9E1", "#142A38", "#496474",
+                                    "#006B93", "#F5F9FB", "#BB263D", "#127650", "#687D8A", "#A1B8C6"};
+
 // The choice under View > Appearance; System follows the operating system.
 Appearance g_appearance = Appearance::System;
 
+bool homeAssistantAppearance()
+{
+    return g_appearance == Appearance::HomeAssistantDark || g_appearance == Appearance::HomeAssistantLight;
+}
+
+Qt::ColorScheme colorSchemeFor(Appearance appearance)
+{
+    switch (appearance) {
+    case Appearance::Light:
+    case Appearance::HomeAssistantLight:
+        return Qt::ColorScheme::Light;
+    case Appearance::Dark:
+    case Appearance::HomeAssistantDark:
+        return Qt::ColorScheme::Dark;
+    case Appearance::System:
+        return Qt::ColorScheme::Unknown;
+    }
+    return Qt::ColorScheme::Unknown;
+}
+
 bool darkScheme()
 {
-    if (g_appearance != Appearance::System)
-        return g_appearance == Appearance::Dark;
-    return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+    const auto scheme = colorSchemeFor(g_appearance);
+    return (scheme == Qt::ColorScheme::Unknown ? QGuiApplication::styleHints()->colorScheme() : scheme)
+           == Qt::ColorScheme::Dark;
 }
 
 QPalette themePalette(const Theme &t)
@@ -184,7 +212,7 @@ QPalette themePalette(const Theme &t)
     p.setColor(QPalette::ButtonText, text);
     p.setColor(QPalette::BrightText, Qt::white);
     p.setColor(QPalette::Highlight, accent);
-    p.setColor(QPalette::HighlightedText, Qt::white);
+    p.setColor(QPalette::HighlightedText, QColor(t.onAccent));
     p.setColor(QPalette::Accent, accent);
     p.setColor(QPalette::Link, accent);
     p.setColor(QPalette::PlaceholderText, dim);
@@ -219,7 +247,7 @@ QPushButton, QToolButton { background: @control; color: @text; border: 1px solid
 QPushButton:hover, QToolButton:hover { border-color: @dim; }
 QPushButton:pressed, QToolButton:pressed { background: @line; }
 QPushButton:default { border-color: @accent; }
-QPushButton:checked, QToolButton:checked { background: @accent; border-color: @accent; color: white; }
+QPushButton:checked, QToolButton:checked { background: @accent; border-color: @accent; color: @onAccent; }
 QPushButton:disabled, QToolButton:disabled { color: @disabled; }
 QPushButton:checked:disabled { background: @line; border-color: @line; color: @dim; }
 QPushButton[seg] { padding: 3px 5px; }
@@ -228,16 +256,16 @@ QPushButton[seg="mid"] { border-radius: 0; border-left: none; }
 QPushButton[seg="last"] { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }
 
 #txButton { color: @red; border: 1px solid @red; background: transparent; font-weight: bold; padding: 6px 9px; }
-#txButton:pressed { background: @red; color: white; }
+#txButton:pressed { background: @red; color: @onRed; }
 #txButton:disabled { color: @disabled; border-color: @line; }
 #sendButton, #tuneCarrierButton { padding: 6px 9px; }
 #sendButton:checked, #tuneCarrierButton:checked, #muteButton:checked { background: @red; border-color: @red;
-    color: white; }
-#txIndicator { border-radius: 4px; padding: 2px 6px; font-weight: bold; color: white; background: @red; }
+    color: @onRed; }
+#txIndicator { border-radius: 4px; padding: 2px 6px; font-weight: bold; color: @onRed; background: @red; }
 #txIndicator:disabled { color: @disabled; background: transparent; border: 1px solid @line; }
 
 QLineEdit, QPlainTextEdit, QTableView { background: @base; color: @text; border: 1px solid @line;
-    border-radius: 4px; selection-background-color: @accent; selection-color: white; }
+    border-radius: 4px; selection-background-color: @accent; selection-color: @onAccent; }
 QLineEdit { padding: 2px 4px; }
 QLineEdit:focus, QPlainTextEdit:focus { border-color: @accent; }
 QLineEdit:disabled { color: @disabled; }
@@ -254,10 +282,27 @@ QTabBar::tab { background: transparent; color: @dim; padding: 5px 12px; border: 
 QTabBar::tab:selected { color: @text; border-bottom: 2px solid @accent; }
 QTabBar::tab:hover { color: @text; }
 )");
+    if (homeAssistantAppearance()) {
+        sheet += QStringLiteral(R"(
+QFrame[panel="true"], QFrame[panel="vfo"] { border-radius: 14px; }
+QLabel[heading="true"] { color: @accent; font-size: 11px; }
+QLabel[chip="true"] { color: @text; border-radius: 12px; }
+QPushButton, QToolButton, #txIndicator { border-radius: 9px; }
+QPushButton[seg="first"] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QPushButton[seg="mid"] { border-radius: 0; }
+QPushButton[seg="last"] { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+QPushButton:focus, QToolButton:focus { border-color: @accent; }
+QLineEdit, QPlainTextEdit, QTableView { border-radius: 8px; }
+QAbstractSpinBox > QLineEdit, QComboBox > QLineEdit, QTableView QLineEdit { border-radius: 0; }
+QTabBar::tab { padding: 6px 12px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QTabBar::tab:selected { background: @control; color: @accent; font-weight: bold; }
+QTabBar::tab:hover:!selected { background: @control; }
+)");
+    }
     const std::pair<const char *, const char *> colors[] = {
         {"@window", t.window}, {"@panel", t.panel}, {"@control", t.control}, {"@line", t.line},
         {"@text", t.text},     {"@dim", t.dim},     {"@accent", t.accent},   {"@base", t.base},
-        {"@red", t.red},       {"@disabled", t.disabled}};
+        {"@red", t.red},       {"@disabled", t.disabled}, {"@onAccent", t.onAccent}, {"@onRed", t.onRed}};
     for (const auto &[name, value] : colors)
         sheet.replace(QLatin1String(name), QLatin1String(value));
     return sheet;
@@ -265,7 +310,9 @@ QTabBar::tab:hover { color: @text; }
 
 void applyTheme()
 {
-    const Theme &theme = darkScheme() ? kDark : kLight;
+    const bool dark = darkScheme();
+    const Theme &theme = homeAssistantAppearance() ? (dark ? kHomeAssistantDark : kHomeAssistantLight)
+                                                  : (dark ? kDark : kLight);
     QApplication::setPalette(themePalette(theme));
     qApp->setStyleSheet(themeSheet(theme));
 }
@@ -275,7 +322,8 @@ void applyTheme()
 Appearance currentAppearance()
 {
     const int saved = QSettings().value(kAppearanceKey, int(Appearance::System)).toInt();
-    return saved >= int(Appearance::System) && saved <= int(Appearance::Dark) ? Appearance(saved) : Appearance::System;
+    return saved >= int(Appearance::System) && saved <= int(Appearance::HomeAssistantLight)
+               ? Appearance(saved) : Appearance::System;
 }
 
 void applyAppearance(Appearance appearance)
@@ -283,9 +331,7 @@ void applyAppearance(Appearance appearance)
     g_appearance = appearance;
     // Also tell the platform, for the title bar and native dialogs; Unknown
     // hands the choice back to the operating system.
-    QGuiApplication::styleHints()->setColorScheme(appearance == Appearance::Light  ? Qt::ColorScheme::Light
-                                                  : appearance == Appearance::Dark ? Qt::ColorScheme::Dark
-                                                                                   : Qt::ColorScheme::Unknown);
+    QGuiApplication::styleHints()->setColorScheme(colorSchemeFor(appearance));
     applyTheme();
 }
 

@@ -8,6 +8,7 @@ simulator has no audio.
 ```sh
 cmake --build build --target ui-shots
 QT_QPA_PLATFORM=offscreen build/ui-shots /tmp/590ctrl-shots
+QT_QPA_PLATFORM=offscreen build/ui-shots /tmp/590ctrl-ha-shots --home-assistant
 ```
 
 It connects to the built-in simulator and keeps its settings in the output folder, so it never
