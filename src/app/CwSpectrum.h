@@ -2,6 +2,7 @@
 
 #include "AudioSpectrum.h"
 
+#include <QImage>
 #include <QWidget>
 
 #include <vector>
@@ -42,6 +43,7 @@ protected:
 private:
     ts590::AudioSpectrum m_spectrum;
     std::vector<float> m_trace;   // dB, smoothed: up at once, down slowly
+    QImage m_waterfall;  // newest FFT row first
     float m_floor = 0;            // the noise level, and
     float m_top = 0;              // the strongest signal lately: the scale runs between them
     bool m_scaled = false;
