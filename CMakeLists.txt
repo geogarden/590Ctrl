@@ -130,8 +130,6 @@ set_target_properties(590Ctrl PROPERTIES
     MACOSX_BUNDLE_COPYRIGHT "Copyright (C) 2026 KC2RGW Chris Esser"
 )
 
-# For the self-contained Linux packages and the Windows zip: `cmake --install`
-# copies the Qt libraries and plugins in beside the program.
 install(TARGETS 590Ctrl BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 # DeepCW's model and ONNX Runtime, where the decoder looks for them: beside
 # the program on Windows, under the prefix's share and lib on Linux.
@@ -144,8 +142,22 @@ elseif(DEEPCW AND NOT APPLE)
     install(FILES ${ONNXRUNTIME_LIBRARY} DESTINATION lib)
     install(FILES ${ONNXRUNTIME_NOTICES} DESTINATION share/590ctrl/onnxruntime)
 endif()
+# Shared Linux prefixes use the distribution's Qt plugins. A qt.conf next
+# to 590Ctrl would redirect every Qt application in that bin directory.
+# Check the prefix at install time so --prefix still works for packaging.
 qt_generate_deploy_app_script(TARGET 590Ctrl OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
-install(SCRIPT ${deploy_script})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(CODE "
+        cmake_path(NORMAL_PATH CMAKE_INSTALL_PREFIX OUTPUT_VARIABLE prefix)
+        if(prefix MATCHES \"^/usr(/local)?/?$\")
+            message(STATUS \"590Ctrl: using system Qt, skipping bundled Qt deployment\")
+        else()
+            include(\"${deploy_script}\")
+        endif()
+    ")
+else()
+    install(SCRIPT ${deploy_script})
+endif()
 
 if(BUILD_TESTING)
     set(TESTS tst_catcodec tst_catlink tst_radio tst_eqpresets tst_qrz tst_tciserver tst_resampler tst_updatechecker
