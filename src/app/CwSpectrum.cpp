@@ -173,19 +173,17 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     }
     p.save();
     p.setRenderHint(QPainter::Antialiasing, false);
-    for (const QRectF &panel : {scope, waterfall}) {
-        for (int i = 1; i < 4; ++i) {
-            const qreal y = panel.top() + panel.height() * i / 4;
-            p.setPen(QPen(QColor(160, 210, 255, 80), 1, Qt::DotLine));
-            p.drawLine(QPointF(panel.left(), y), QPointF(panel.right(), y));
-        }
+    // Only the spectrum has a grid. Leave the waterfall pixels untouched.
+    p.setClipRect(scope);
+    p.setPen(QPen(QColor(160, 210, 255, 52), 1, Qt::DotLine));
+    for (int i = 1; i <= 2; ++i) {
+        const qreal y = scope.top() + scope.height() * i / 3;
+        p.drawLine(QPointF(scope.left(), y), QPointF(scope.right(), y));
     }
-    for (int hz = kLowHz + kTickStepHz; hz < kHighHz; hz += kTickStepHz) {
-        const bool major = hz % 200 == 0;
-        p.setPen(QPen(QColor(155, 214, 255, major ? 95 : 65), 1, major ? Qt::SolidLine : Qt::DotLine));
-        p.drawLine(QPointF(xAt(hz), plot.top()), QPointF(xAt(hz), plot.bottom()));
-    }
-    p.setPen(QColor(97, 185, 241));
+    p.setPen(QPen(QColor(155, 214, 255, 42), 1));
+    for (int hz = kLabelStepHz; hz < kHighHz; hz += kLabelStepHz)
+        p.drawLine(QPointF(xAt(hz), scope.top()), QPointF(xAt(hz), scope.bottom()));
+    p.setPen(QColor(97, 185, 241, 150));
     p.drawLine(scope.bottomLeft(), scope.bottomRight());
     p.restore();
 
@@ -230,6 +228,24 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         p.setPen(QPen(accent, 1.25));
         p.setBrush(Qt::NoBrush);
         p.drawPath(trace);
+        p.restore();
+    }
+    // Sparse labels above the trace, staying clear of the pitch pointer.
+    if (m_running && m_scaled && scope.height() >= 3 * metrics.height()) {
+        p.save();
+        p.setClipRect(scope);
+        p.setPen(QColor(184, 213, 237, 185));
+        qreal lastRight = scope.left();
+        for (int hz = kLabelStepHz; hz < kHighHz; hz += kLabelStepHz) {
+            const QString label = QString::number(hz);
+            const int w = metrics.horizontalAdvance(label);
+            const qreal x = xAt(hz);
+            const qreal left = xAt(m_pitchHz) < x && x + w + 5 < scope.right() ? x + 5 : x - w - 5;
+            if (left < lastRight + 3 || (xAt(m_pitchHz) > left - 5 && xAt(m_pitchHz) < left + w + 5))
+                continue;
+            p.drawText(QPointF(left, scope.top() + metrics.ascent() + 2), label);
+            lastRight = left + w;
+        }
         p.restore();
     }
     const bool note = !(m_running && m_scaled) && !m_message.isEmpty();
