@@ -251,6 +251,12 @@ void SMeter::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::Antialiasing);
     const int peakWidth = peakTextWidth();
     const QRect area(0, 0, width() - peakWidth - scaled(kSpacing), height());
+    // Keep the main panel's S scale on TX. The live bar then represents
+    // relative output, so do not label it with a received S reading or watts.
+    if (m_transmitting && property("singleTxBar").toBool()) {
+        paintReceive(p, area);
+        return;
+    }
     if (m_transmitting)
         paintTransmit(p, area);
     else
@@ -301,7 +307,7 @@ void SMeter::paintReceive(QPainter &p, const QRect &area)
                                  markerWidth, bar.height()),
                           markerWidth / 2, markerWidth / 2);
     };
-    if (const double rfDots = rfGainMeterDots(m_rfGain); rfDots > 0)
+    if (const double rfDots = rfGainMeterDots(m_rfGain); !m_transmitting && rfDots > 0)
         marker(rfDots, kRfGainMarker);
     if (m_peak > m_value)
         marker(m_peak, zoneColor(m_peak));
@@ -322,23 +328,6 @@ void SMeter::paintReceive(QPainter &p, const QRect &area)
 
 void SMeter::paintTransmit(QPainter &p, const QRect &area)
 {
-    if (property("singleTxBar").toBool()) {
-        const QFontMetrics metrics(m_scaleFont);
-        const int h = std::max(2, std::min(scaled(kMaxRxBarHeight), area.height() - metrics.height() - 6));
-        const QRectF bar(area.left(), (area.height() - h - 3 - metrics.height()) / 2, area.width(), h);
-        paintBar(p, bar, m_shown, {{kSMeterMaxDots, palette().color(QPalette::Accent)}});
-        p.setFont(m_scaleFont);
-        p.setPen(palette().color(QPalette::PlaceholderText));
-        const int step = bar.width() < metrics.horizontalAdvance(QStringLiteral("100")) * 8 ? 10 : 5;
-        for (int dots = 0; dots <= kSMeterMaxDots; dots += step) {
-            const QString label = dots ? QString::number(txPowerWatts(dots)) : QStringLiteral("W");
-            const int w = metrics.horizontalAdvance(label);
-            const int x = int(bar.left() + bar.width() * fraction(dots) - w / 2.0);
-            p.drawText(QRect(std::clamp(x, area.left(), area.left() + std::max(0, area.width() - w)),
-                             int(bar.bottom()) + 3, w, metrics.height()), Qt::AlignCenter, label);
-        }
-        return;
-    }
     // Power bar on top, then three thin lines, sized from the height and
     // centered vertically as a block.
     const int available = area.height() - 4;
