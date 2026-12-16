@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <QLinearGradient>
 
 namespace {
 
@@ -18,6 +20,21 @@ constexpr float kHeadroomDb = 3;
 constexpr float kQuietestFloorDb = -100;
 constexpr int kLabelStepHz = 400;
 constexpr int kTickStepHz = 100;
+
+QRgb signalColor(float db)
+{
+    // Relative to the local noise floor, so strong stations do not wash out weak traces.
+    static constexpr int stops[][3] = {
+        {0, 3, 35}, {0, 24, 154}, {0, 106, 255}, {0, 235, 255},
+        {0, 244, 115}, {255, 242, 0}, {255, 77, 0}, {255, 20, 15}, {255, 255, 224}
+    };
+    const float t = std::clamp((db + 6.f) / 5.f, 0.f, 8.f);
+    const int i = std::min(int(t), 7);
+    auto channel = [&](int n) {
+        return int(stops[i][n] + (stops[i + 1][n] - stops[i][n]) * (t - i));
+    };
+    return qRgb(channel(0), channel(1), channel(2));
+}
 
 QColor reticleColor()
 {
@@ -38,12 +55,12 @@ CwSpectrum::CwSpectrum(QWidget *parent)
 
 QSize CwSpectrum::sizeHint() const
 {
-    return {260, 120};
+    return {260, 190};
 }
 
 QSize CwSpectrum::minimumSizeHint() const
 {
-    return {160, 72};
+    return {160, 108};
 }
 
 void CwSpectrum::setPitchHz(int hz)
@@ -61,6 +78,8 @@ void CwSpectrum::start()
         m_running = true;
         m_scaled = false;
         m_spectrum.reset();
+        m_waterfall = QImage(m_spectrum.bins(), 200, QImage::Format_RGB32);
+        m_waterfall.fill(qRgb(0, 3, 35));
     }
     update();
 }
@@ -95,6 +114,14 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count)
         for (size_t i = 0; i < levels.size(); ++i)
             m_trace[i] = std::max(levels[i], m_trace[i] - kFallDb);
     }
+    if (!m_waterfall.isNull()) {
+        auto *bits = m_waterfall.bits();
+        const auto stride = m_waterfall.bytesPerLine();
+        std::memmove(bits + stride, bits, size_t(stride * (m_waterfall.height() - 1)));
+        auto *row = reinterpret_cast<QRgb *>(bits);
+        for (int i = 0; i < m_waterfall.width(); ++i)
+            row[i] = signalColor(levels[size_t(i)] - m_floor);
+    }
     update();
 }
 
@@ -117,7 +144,7 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const QPalette pal = palette();
     const QColor line = pal.color(QPalette::Dark);
     const QColor dim = pal.color(QPalette::PlaceholderText);
-    const QColor accent = pal.color(QPalette::Accent);
+    const QColor accent(85, 235, 255);
 
     // The same box as the decoded text beside it.
     const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
@@ -132,6 +159,35 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const int scaleHeight = metrics.height() + 5;
     const QRectF plot = box.adjusted(1, 4, -1, -scaleHeight);
     auto xAt = [&](double hz) { return plot.left() + (hz - kLowHz) / (kHighHz - kLowHz) * plot.width(); };
+
+    const qreal divider = std::round(plot.top() + plot.height() * 0.46);
+    const QRectF scope(plot.left(), plot.top(), plot.width(), divider - plot.top());
+    const QRectF waterfall(plot.left(), divider, plot.width(), plot.bottom() - divider);
+    p.fillRect(plot, QColor(1, 8, 24));
+    if (m_running && m_scaled && !m_waterfall.isNull()) {
+        p.save();
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        // Align the centre of each edge bin with the corresponding frequency tick.
+        p.drawImage(waterfall, m_waterfall, QRectF(0.5, 0, m_waterfall.width() - 1, m_waterfall.height()));
+        p.restore();
+    }
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    for (const QRectF &panel : {scope, waterfall}) {
+        for (int i = 1; i < 4; ++i) {
+            const qreal y = panel.top() + panel.height() * i / 4;
+            p.setPen(QPen(QColor(160, 210, 255, 80), 1, Qt::DotLine));
+            p.drawLine(QPointF(panel.left(), y), QPointF(panel.right(), y));
+        }
+    }
+    for (int hz = kLowHz + kTickStepHz; hz < kHighHz; hz += kTickStepHz) {
+        const bool major = hz % 200 == 0;
+        p.setPen(QPen(QColor(155, 214, 255, major ? 95 : 65), 1, major ? Qt::SolidLine : Qt::DotLine));
+        p.drawLine(QPointF(xAt(hz), plot.top()), QPointF(xAt(hz), plot.bottom()));
+    }
+    p.setPen(QColor(97, 185, 241));
+    p.drawLine(scope.bottomLeft(), scope.bottomRight());
+    p.restore();
 
     // The frequency scale along the bottom.
     for (int hz = kLowHz + kTickStepHz; hz < kHighHz; hz += kTickStepHz) {
@@ -154,20 +210,22 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         QPainterPath trace;
         for (int b = 0; b < m_spectrum.bins(); ++b) {
             const double level = std::clamp((m_trace[size_t(b)] - bottomDb) / spanDb, 0.f, 1.f);
-            const QPointF point(xAt(m_spectrum.frequency(b)), plot.bottom() - level * plot.height());
+            const QPointF point(xAt(m_spectrum.frequency(b)), scope.bottom() - level * scope.height());
             if (b == 0)
                 trace.moveTo(point);
             else
                 trace.lineTo(point);
         }
         QPainterPath fill = trace;
-        fill.lineTo(plot.right(), plot.bottom());
-        fill.lineTo(plot.left(), plot.bottom());
+        fill.lineTo(scope.bottomRight());
+        fill.lineTo(scope.bottomLeft());
         fill.closeSubpath();
         p.save();
-        p.setClipRect(plot);
-        QColor wash = accent;
-        wash.setAlpha(70);
+        p.setClipRect(scope);
+        QLinearGradient wash(scope.topLeft(), scope.bottomLeft());
+        wash.setColorAt(0, QColor(95, 254, 255, 230));
+        wash.setColorAt(0.5, QColor(0, 140, 255, 195));
+        wash.setColorAt(1, QColor(0, 42, 166, 100));
         p.fillPath(fill, wash);
         p.setPen(QPen(accent, 1.25));
         p.setBrush(Qt::NoBrush);
@@ -176,7 +234,7 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     }
     const bool note = !(m_running && m_scaled) && !m_message.isEmpty();
     if (note) {
-        p.setPen(dim);
+        p.setPen(QColor(200, 225, 250));
         p.setFont(font());
         p.drawText(plot.adjusted(8, 0, -8, 0), Qt::AlignCenter | Qt::TextWordWrap, m_message);
     }
