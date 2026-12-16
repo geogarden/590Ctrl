@@ -1071,7 +1071,7 @@ QWidget *MainWindow::createVfoPanel()
     // Peak readout at half the size of the main VFO digits.
     m_sMeter = new SMeter(kVfoAPointSize / 2);
     m_sMeter->setProperty("singleTxBar", true);
-    m_sMeter->setToolTip(tr("RX: S-meter · TX: moc wyjściowa (W)"));
+    m_sMeter->setToolTip(tr("RX: siła sygnału · TX: względny poziom nadawania na tej samej skali"));
 
     // Antenna selection (AN): ANT1/ANT2, the separate RX antenna input, and
     // the DRV output (antenna out on an SG whose menu 085 is set to ANT).
