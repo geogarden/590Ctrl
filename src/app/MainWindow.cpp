@@ -32,6 +32,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QInputDialog>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -1757,6 +1758,13 @@ QWidget *MainWindow::createCwPage()
     auto send = [this] {
         if (m_cwEdit->text().trimmed().isEmpty() || !m_cwSendButton->isEnabled())
             return;
+        // Brackets are CW prosigns. Never key an unresolved callsign token.
+        const auto token = m_cwEdit->text().indexOf(QStringLiteral("[CALL]"), 0, Qt::CaseInsensitive);
+        if (token >= 0) {
+            m_cwEdit->setFocus();
+            m_cwEdit->setSelection(token, 6);
+            return;
+        }
         m_radio.sendCw(m_cwEdit->text());
         m_cwEdit->clear();
     };
@@ -1880,6 +1888,40 @@ QWidget *MainWindow::createCwPage()
     right->setSpacing(6);
     right->addWidget(m_decoderGroup, 1);
     right->addLayout(entryRow);
+
+    auto *macroRow = new QHBoxLayout;
+    macroRow->setSpacing(6);
+    auto addMacro = [this, macroRow](const QString &label, const QString &key,
+                                     const QString &fallback) {
+        auto *button = new QPushButton(label);
+        button->setContextMenuPolicy(Qt::CustomContextMenu);
+        button->setToolTip(tr("Kliknij, aby wstawić tekst. Prawy przycisk myszy edytuje makro."));
+        auto readMacro = [key, fallback] {
+            return QSettings().value(key, fallback).toString();
+        };
+        connect(button, &QPushButton::clicked, this, [this, readMacro] {
+            m_cwEdit->setText(readMacro());
+            m_cwEdit->setFocus();
+            const auto token = m_cwEdit->text().indexOf(QStringLiteral("[CALL]"), 0, Qt::CaseInsensitive);
+            if (token >= 0)
+                m_cwEdit->setSelection(token, 6);
+        });
+        connect(button, &QWidget::customContextMenuRequested, this, [this, label, key, readMacro] {
+            bool ok = false;
+            const QString text = QInputDialog::getText(
+                this, tr("Makro CW – %1").arg(label),
+                tr("Treść makra ([CALL] oznacza znak korespondenta)"),
+                QLineEdit::Normal, readMacro(), &ok).trimmed();
+            if (ok && !text.isEmpty())
+                QSettings().setValue(key, text);
+        });
+        macroRow->addWidget(button, 1);
+    };
+    addMacro(tr("CQ"), QStringLiteral("cw/macros/cq"), QStringLiteral("CQ CQ CQ DE SQ2TMC SQ2TMC K"));
+    addMacro(tr("ODPOWIEDŹ"), QStringLiteral("cw/macros/reply"), QStringLiteral("[CALL] DE SQ2TMC K"));
+    addMacro(tr("MÓJ ZNAK"), QStringLiteral("cw/macros/call"), QStringLiteral("SQ2TMC"));
+    addMacro(tr("RAPORT"), QStringLiteral("cw/macros/report"), QStringLiteral("UR RST 599 599 K"));
+    right->addLayout(macroRow);
     right->addWidget(m_cwQueueLabel);
     right->addStretch(0);   // takes the space when the TS-590S hides the decoder
 
