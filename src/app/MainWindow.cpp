@@ -13,6 +13,7 @@
 #include "SMeter.h"
 #include "SimulatorTransport.h"
 #include "WheelSteps.h"
+#include "WavelogBridge.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -346,6 +347,10 @@ MainWindow::MainWindow(QWidget *parent)
     }
 
     QMenu *toolsMenu = menuBar()->addMenu(tr("&Tools"));
+    auto *wavelog = new WavelogBridge(m_radio, [this] {
+        return !m_portCombo || m_portCombo->currentData().toString() == kSimulatorPort;
+    }, this);
+    toolsMenu->addAction(tr("Wavelog…"), this, [this, wavelog] { wavelog->edit(this); });
     toolsMenu->addAction(tr("TCI Server…"), this, &MainWindow::editTciServer);
 
     // On macOS the About roles move these into the application menu.
