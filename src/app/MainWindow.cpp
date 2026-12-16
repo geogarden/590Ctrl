@@ -40,6 +40,8 @@
 #include <QMediaDevices>
 #include <QPermissions>
 #include <QPlainTextEdit>
+#include <QSplitter>
+#include <QDateTime>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
@@ -1755,7 +1757,13 @@ QWidget *MainWindow::createCwPage()
     m_radioControls << m_cwEdit;
     m_cwSendButton = new QPushButton(tr("SEND"));
     m_cwSendButton->setToolTip(tr("Key the text (CW mode only)"));
-    auto send = [this] {
+    auto *txHistory = new QPlainTextEdit;
+    txHistory->setReadOnly(true);
+    txHistory->setFont(cwFont);
+    txHistory->setMaximumBlockCount(500);
+    txHistory->setPlaceholderText(tr("Tekst przekazany do kolejki CW pojawi się tutaj"));
+    txHistory->setMinimumHeight(48);
+    auto send = [this, txHistory] {
         if (m_cwEdit->text().trimmed().isEmpty() || !m_cwSendButton->isEnabled())
             return;
         // Brackets are CW prosigns. Never key an unresolved callsign token.
@@ -1765,7 +1773,9 @@ QWidget *MainWindow::createCwPage()
             m_cwEdit->setSelection(token, 6);
             return;
         }
-        m_radio.sendCw(m_cwEdit->text());
+        const QString message = m_cwEdit->text();
+        m_radio.sendCw(message);
+        txHistory->appendPlainText(QDateTime::currentDateTimeUtc().toString("HH:mm:ss") + "  " + message);
         m_cwEdit->clear();
     };
     connect(m_cwSendButton, &QPushButton::clicked, this, send);
@@ -1857,7 +1867,7 @@ QWidget *MainWindow::createCwPage()
     decoderFont.setPointSize(kCwTextPointSize);
     m_decoderText->setFont(decoderFont);
     m_decoderText->setPlaceholderText(tr("Decoded text appears here"));
-    auto *clearButton = new QPushButton(tr("Clear"));
+    auto *clearButton = new QPushButton(tr("Clear RX"));
     connect(clearButton, &QPushButton::clicked, this, [this] {
         m_decodedRaw.clear();
         showDecoded();
@@ -1872,7 +1882,7 @@ QWidget *MainWindow::createCwPage()
     decoderLayout->setSpacing(4);
     auto *decoderRow = new QHBoxLayout;
     decoderRow->setSpacing(6);
-    decoderRow->addWidget(createHeading(tr("Decoder")), 1);
+    decoderRow->addWidget(createHeading(tr("RX · Decoder")), 1);
     decoderRow->addWidget(m_decoderChoice);
     decoderRow->addWidget(m_decoderButton);
     decoderRow->addWidget(m_wordsButton);
@@ -1882,7 +1892,24 @@ QWidget *MainWindow::createCwPage()
     decoderRow->addWidget(m_decoderNote, 2);
     decoderRow->addWidget(clearButton);
     decoderLayout->addLayout(decoderRow);
-    decoderLayout->addWidget(m_decoderText, 1);
+    auto *split = new QSplitter(Qt::Vertical);
+    split->setChildrenCollapsible(false);
+    split->setHandleWidth(6);
+    split->addWidget(m_decoderText);
+    auto *txPane = new QWidget;
+    auto *txLayout = new QVBoxLayout(txPane);
+    txLayout->setContentsMargins(0, 0, 0, 0);
+    txLayout->setSpacing(4);
+    auto *txRow = new QHBoxLayout;
+    txRow->addWidget(createHeading(tr("TX · Historia CW · UTC")), 1);
+    auto *clearTx = new QPushButton(tr("Clear TX"));
+    connect(clearTx, &QPushButton::clicked, txHistory, &QPlainTextEdit::clear);
+    txRow->addWidget(clearTx);
+    txLayout->addLayout(txRow);
+    txLayout->addWidget(txHistory, 1);
+    split->addWidget(txPane);
+    split->setSizes({220, 140});
+    decoderLayout->addWidget(split, 1);
 
     auto *right = new QVBoxLayout;
     right->setSpacing(6);
