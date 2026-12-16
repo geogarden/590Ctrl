@@ -5,6 +5,7 @@
 #include <QFontDatabase>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QVariant>
 
 #include <cmath>
 
@@ -321,6 +322,23 @@ void SMeter::paintReceive(QPainter &p, const QRect &area)
 
 void SMeter::paintTransmit(QPainter &p, const QRect &area)
 {
+    if (property("singleTxBar").toBool()) {
+        const QFontMetrics metrics(m_scaleFont);
+        const int h = std::max(2, std::min(scaled(kMaxRxBarHeight), area.height() - metrics.height() - 6));
+        const QRectF bar(area.left(), (area.height() - h - 3 - metrics.height()) / 2, area.width(), h);
+        paintBar(p, bar, m_shown, {{kSMeterMaxDots, palette().color(QPalette::Accent)}});
+        p.setFont(m_scaleFont);
+        p.setPen(palette().color(QPalette::PlaceholderText));
+        const int step = bar.width() < metrics.horizontalAdvance(QStringLiteral("100")) * 8 ? 10 : 5;
+        for (int dots = 0; dots <= kSMeterMaxDots; dots += step) {
+            const QString label = dots ? QString::number(txPowerWatts(dots)) : QStringLiteral("W");
+            const int w = metrics.horizontalAdvance(label);
+            const int x = int(bar.left() + bar.width() * fraction(dots) - w / 2.0);
+            p.drawText(QRect(std::clamp(x, area.left(), area.left() + std::max(0, area.width() - w)),
+                             int(bar.bottom()) + 3, w, metrics.height()), Qt::AlignCenter, label);
+        }
+        return;
+    }
     // Power bar on top, then three thin lines, sized from the height and
     // centered vertically as a block.
     const int available = area.height() - 4;
