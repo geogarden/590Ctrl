@@ -39,6 +39,7 @@
 #include <QNetworkInterface>
 #include <QMediaDevices>
 #include <QPermissions>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QSplitter>
 #include <QDateTime>
@@ -64,6 +65,69 @@
 using namespace ts590;
 
 namespace {
+
+// Reuse the RM readings already polled by Radio for the main meter.
+class VfoTxMeters final : public QWidget
+{
+public:
+    explicit VfoTxMeters(Radio &radio, QWidget *parent) : QWidget(parent), m_radio(radio)
+    {
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        setMaximumWidth(300);
+        setToolTip(tr("ALC: poziom 0–30. SWR: współczynnik fali stojącej. Odczyty podczas nadawania."));
+        auto refresh = [this] { update(); };
+        connect(&radio, &Radio::txMetersChanged, this, refresh);
+        connect(&radio, &Radio::transmitChanged, this, refresh);
+        connect(&radio, &Radio::stateChanged, this, refresh);
+    }
+
+    QSize sizeHint() const override { return {260, 64}; }
+    QSize minimumSizeHint() const override { return {86, 42}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        QFont face = font();
+        face.setBold(true);
+        p.setFont(face);
+        const QFontMetrics fm(face);
+        const int row = qMin(height() / 2, fm.height() + 10);
+        const int left = fm.horizontalAdvance(QStringLiteral("SWR")) + 9;
+        const int right = width() - fm.horizontalAdvance(QStringLiteral("3.0")) - 10;
+        const bool active = m_radio.state() == Radio::State::Connected && m_radio.transmitting();
+        for (int i = 0; i < 2; ++i) {
+            const bool swr = i == 1;
+            const int y = height() / 2 + (i - 1) * row;
+            const int dots = active ? m_radio.txMeter(swr ? TxMeter::Swr : TxMeter::Alc) : 0;
+            const QString value = !active ? QStringLiteral("—") :
+                                  swr ? swrText(dots) : QString::number(dots);
+            const QRect area(4, y, width() - 8, row);
+            p.setPen(palette().color(QPalette::WindowText));
+            p.drawText(area, Qt::AlignLeft | Qt::AlignVCenter, swr ? QStringLiteral("SWR") : QStringLiteral("ALC"));
+            auto color = [swr](int n) {
+                if (n > (swr ? 13 : 20)) return QColor(245, 76, 80);
+                if (swr && n > 10) return QColor(249, 183, 54);
+                return QColor(47, 191, 113);
+            };
+            p.setPen(active ? color(dots) : palette().color(QPalette::PlaceholderText));
+            p.drawText(area, Qt::AlignRight | Qt::AlignVCenter, value);
+            if (right - left < 60) continue;
+            const double step = double(right - left) / kSMeterMaxDots;
+            QColor idle = palette().color(QPalette::WindowText);
+            idle.setAlpha(42);
+            for (int n = 0; n < kSMeterMaxDots; ++n) {
+                const int x = left + qRound(n * step);
+                const int w = left + qRound((n + 1) * step) - x - 1;
+                p.fillRect(x, y + row / 2 - 5, w, 10, n < dots ? color(n + 1) : idle);
+            }
+        }
+    }
+
+private:
+    Radio &m_radio;
+};
+
 
 const QString kSimulatorPort = QStringLiteral("__simulator__");
 constexpr int kMessageTimeoutMs = 8000;
@@ -995,6 +1059,7 @@ QWidget *MainWindow::createVfoPanel()
     auto *boxLayout = new QHBoxLayout(vfoBox);
     boxLayout->setContentsMargins(4, 4, 10, 4);
     boxLayout->setSpacing(12);
+    boxLayout->addWidget(new VfoTxMeters(m_radio, vfoBox));
     boxLayout->addLayout(digits, 1);
     boxLayout->addLayout(buttons);
 
