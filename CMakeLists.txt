@@ -43,6 +43,22 @@ qt_add_resources(ts590core "cwwords" PREFIX "/" BASE resources FILES resources/c
 # puts it in third_party/onnxruntime. Without it there's no DeepCW.
 set(ONNXRUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/onnxruntime" CACHE PATH
     "ONNX Runtime (include/ and lib/), for the DeepCW decoder")
+option(AUTO_FETCH_ONNXRUNTIME "Fetch the pinned DeepCW runtime on native Linux builds" ON)
+if(AUTO_FETCH_ONNXRUNTIME AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$"
+   AND ONNXRUNTIME_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/third_party/onnxruntime")
+    # The helper checks its version/platform markers before doing any network I/O.
+    message(STATUS "DeepCW: checking ONNX Runtime")
+    execute_process(
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/scripts/fetch-onnxruntime.sh"
+        RESULT_VARIABLE fetch_ort_result
+        TIMEOUT 300)
+    if(NOT fetch_ort_result STREQUAL "0")
+        message(WARNING "DeepCW: ONNX Runtime download failed (${fetch_ort_result}). "
+            "Check curl and network access, then rerun CMake. "
+            "Use -DAUTO_FETCH_ONNXRUNTIME=OFF for offline builds.")
+    endif()
+endif()
 if(EXISTS "${ONNXRUNTIME_DIR}/include/onnxruntime_cxx_api.h")
     set(DEEPCW ON)
     target_compile_definitions(ts590core PRIVATE HAVE_ONNXRUNTIME)
