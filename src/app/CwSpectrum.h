@@ -7,7 +7,7 @@
 
 #include <vector>
 
-// The CW tab's tuning display: the receive audio from 100 to 1300 Hz, with a
+// The CW tab's tuning display: the receive audio from 100 to 1000 Hz, with a
 // red reticle at the CW pitch. A signal is zero beat when its peak sits on
 // the reticle.
 class CwSpectrum : public QWidget
@@ -16,7 +16,7 @@ class CwSpectrum : public QWidget
 
 public:
     static constexpr int kLowHz = 100;
-    static constexpr int kHighHz = 1300;
+    static constexpr int kHighHz = 1000;
 
     explicit CwSpectrum(QWidget *parent = nullptr);
 
