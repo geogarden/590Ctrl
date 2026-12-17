@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include "MultiCwPanel.h"
+#include <QStackedWidget>
 
 #include "AppStyle.h"
 #include "CwWordFormer.h"
@@ -493,17 +495,19 @@ MainWindow::MainWindow(QWidget *parent)
             appendDecoded(text);
     });
     connect(&m_radioAudio, &RadioAudio::captured, this, [this](const QList<float> &frames) {
-        if (!m_deepCwDecoder && !m_cwSpectrum->isRunning())
+        if (!m_deepCwDecoder && !m_multiCw->active() && !m_cwSpectrum->isRunning())
             return;
         m_rxMono.resize(size_t(frames.size() / RadioAudio::kChannels));
         for (size_t i = 0; i < m_rxMono.size(); ++i)
             m_rxMono[i] = 0.5f * (frames[qsizetype(2 * i)] + frames[qsizetype(2 * i + 1)]);
         if (m_deepCwDecoder)
             m_deepCwDecoder->push(m_rxMono.data(), qsizetype(m_rxMono.size()));
+        if (m_multiCw->active())
+            m_multiCw->push(m_rxMono.data(), qsizetype(m_rxMono.size()));
         m_cwSpectrum->addSamples(m_rxMono.data(), qsizetype(m_rxMono.size()));
     });
     connect(&m_radioAudio, &RadioAudio::failed, this, [this](const QString &message) {
-        if (m_deepCwDecoder)
+        if (m_deepCwDecoder || m_multiCw->active())
             failDeepCw(message);
         if (m_cwSpectrum->isRunning()) {
             m_cwSpectrumFailed = true;
@@ -841,6 +845,10 @@ void MainWindow::shutDown()
         return;
     m_tci.close();   // releases transmit if a TCI client keyed it
     m_radioAudio.drop(m_cwSpectrum);
+    if (m_multiCw->active()) {
+        m_radioAudio.drop(this);
+        m_multiCw->stop();
+    }
     if (m_deepCwDecoder) {   // stops its thread before the app goes
         m_radioAudio.drop(this);
         m_deepCwDecoder.reset();
@@ -1950,6 +1958,7 @@ QWidget *MainWindow::createCwPage()
     m_wordsButton->setToolTip(tr("Put back the word spaces the decoder missed: CQSSK1XMK1XM becomes CQ SS K1XM K1XM"));
     connect(m_wordsButton, &QPushButton::clicked, this, [this](bool on) {
         QSettings().setValue(QStringLiteral("cw/words"), on);
+        m_multiCw->setWords(on);
         showDecoded();
     });
     m_decoderSlider = createLevelSlider(&Radio::setDecoderThreshold, kDecoderThresholdMax);
@@ -1971,8 +1980,25 @@ QWidget *MainWindow::createCwPage()
     decoderFont.setPointSize(kCwTextPointSize);
     m_decoderText->setFont(decoderFont);
     m_decoderText->setPlaceholderText(tr("Decoded text appears here"));
+    m_multiCw = new MultiCwPanel(decoderFont);
+    m_multiCw->failed = [this](const QString &error) { failDeepCw(error); };
+    m_multiCw->setWords(m_wordsButton->isChecked());
+    m_multiButton = new QPushButton(tr("MULTI"));
+    m_multiButton->setCheckable(true);
+    m_multiButton->setChecked(settings.value("cw/multi", false).toBool());
+    m_multiButton->setToolTip(tr("Trzy tony CW z jednego wejścia audio. Ustaw szeroki filtr odbiornika."));
+    connect(m_multiButton, &QPushButton::clicked, this, [this](bool on) {
+        QSettings().setValue("cw/multi", on);
+        stopDeepCw();
+        m_deepCwFailed = false;
+        refreshDecoder();
+    });
     auto *clearButton = new QPushButton(tr("Clear RX"));
     connect(clearButton, &QPushButton::clicked, this, [this] {
+        if (m_multiCw->active() || (deepCwChosen() && m_multiButton->isChecked())) {
+            m_multiCw->clearText();
+            return;
+        }
         m_decodedRaw.clear();
         showDecoded();
     });
@@ -1990,6 +2016,7 @@ QWidget *MainWindow::createCwPage()
     decoderRow->addWidget(m_decoderChoice);
     decoderRow->addWidget(m_decoderButton);
     decoderRow->addWidget(m_wordsButton);
+    decoderRow->addWidget(m_multiButton);
     decoderRow->addWidget(thresholdLabel);
     decoderRow->addWidget(m_decoderSlider, 1);
     decoderRow->addWidget(thresholdValue);
@@ -1999,7 +2026,10 @@ QWidget *MainWindow::createCwPage()
     auto *split = new QSplitter(Qt::Vertical);
     split->setChildrenCollapsible(false);
     split->setHandleWidth(6);
-    split->addWidget(m_decoderText);
+    m_rxPages = new QStackedWidget;
+    m_rxPages->addWidget(m_decoderText);
+    m_rxPages->addWidget(m_multiCw);
+    split->addWidget(m_rxPages);
     auto *txPane = new QWidget;
     auto *txLayout = new QVBoxLayout(txPane);
     txLayout->setContentsMargins(0, 0, 0, 0);
@@ -2634,6 +2664,8 @@ void MainWindow::refreshDecoder()
     for (QWidget *widget : std::as_const(m_thresholdWidgets))
         widget->setVisible(!deep);
     m_decoderNote->setVisible(deep);
+    m_multiButton->setVisible(deep);
+    m_rxPages->setCurrentIndex(deep && m_multiButton->isChecked() ? 1 : 0);
     m_decoderSlider->setEnabled(on);
     if (const auto level = m_radio.decoderThreshold(); level && !m_decoderSlider->isSliderDown()) {
         m_applyingRadioState = true;
@@ -2652,13 +2684,13 @@ bool MainWindow::deepCwChosen() const
 
 void MainWindow::updateDeepCw()
 {
-    const bool wanted = deepCwChosen() && m_deepCwOn && m_radio.state() == Radio::State::Connected
+    const bool wanted = !m_shutDown && deepCwChosen() && m_deepCwOn && m_radio.state() == Radio::State::Connected
                         && isCwMode(m_radio.mode());
     if (!wanted) {
         stopDeepCw();
         m_deepCwFailed = false;
         m_deepCwError.clear();
-    } else if (!m_deepCwDecoder && !m_deepCwFailed) {
+    } else if (!m_deepCwDecoder && !m_multiCw->active() && !m_deepCwFailed) {
         QString error;
         switch (holdRadioAudio(this, &error)) {
         case AudioHold::Asking:
@@ -2668,6 +2700,11 @@ void MainWindow::updateDeepCw()
             return;
         case AudioHold::Held:
             break;
+        }
+        if (m_multiButton->isChecked()) {
+            m_multiCw->start();
+            showDeepCwNote();
+            return;
         }
         m_deepCwReady = false;
         m_deepCwDecoder = std::make_unique<DeepCwDecoder>();
@@ -2749,6 +2786,10 @@ void MainWindow::updateCwSpectrum()
 
 void MainWindow::stopDeepCw()
 {
+    if (m_multiCw->active()) {
+        m_multiCw->stop();
+        m_radioAudio.drop(this);
+    }
     if (!m_deepCwDecoder)
         return;
     m_radioAudio.drop(this);
@@ -2771,6 +2812,8 @@ void MainWindow::showDeepCwNote()
     QString note;
     if (m_deepCwFailed) {
         note = m_deepCwError;
+    } else if (m_multiCw->active()) {
+        note = tr("DeepCW · 3 × RX");
     } else if (m_deepCwDecoder) {
         const auto pitch = m_radio.cwPitch();
         if (pitch && cwPitchHz(*pitch) < DeepCwDecoder::kMinPitchHz)
