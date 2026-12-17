@@ -1,3 +1,4 @@
+#include "PolishDescriptions.h"
 #include "MainWindow.h"
 
 #include "AppStyle.h"
@@ -8,6 +9,8 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    polish::Descriptions descriptions;
+    app.installTranslator(&descriptions);
     QApplication::setOrganizationName(QStringLiteral("590Ctrl"));
     QApplication::setApplicationName(QStringLiteral("590Ctrl"));
     QApplication::setApplicationVersion(QStringLiteral(PROJECT_VERSION));
