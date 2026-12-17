@@ -19,6 +19,7 @@
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSpinBox>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -253,6 +254,46 @@ public:
         for (auto *c : clients) c->disconnect(this);
     }
 
+    // A QSO is a single explicit write, independent of the periodic CAT POST.
+    void logQso(const QByteArray &adif, std::function<void(QString, bool)> done) {
+        const int id = QSettings().value("wavelog/stationId", 0).toInt();
+        if (!enabled || id <= 0) {
+            done(tr("W Tools → Wavelog… włącz integrację, podaj klucz z zapisem i ID stacji."), true);
+            return;
+        }
+        if (!ready()) {
+            done(tr("Połącz się z radiem. Zapis z symulatora lub pamięci jest wyłączony."), true);
+            return;
+        }
+        QUrl url = endpoint;
+        url.setPath(url.path().chopped(5) + QStringLiteral("qso")); // /api/radio → /api/qso
+        const QJsonObject data{{"key", key}, {"station_profile_id", id},
+                               {"type", "adif"}, {"string", QString::fromUtf8(adif)}};
+        QNetworkRequest req(url);
+        req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        req.setTransferTimeout(15000);
+        auto *reply = network.post(req, json(data).toUtf8());
+        connect(reply, &QNetworkReply::finished, this, [reply, done] {
+            reply->deleteLater();
+            const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const auto body = QJsonDocument::fromJson(reply->readAll()).object();
+            const auto status = body.value("status").toString();
+            if (reply->error() == QNetworkReply::NoError && (code == 201 || code == 200)
+                && status == "created" && body.value("adif_count").toInt(-1) == 1
+                && body.value("adif_errors").toInt(-1) == 0) {
+                done(tr("Wavelog potwierdził zapis QSO."), false);
+            } else if (code == 401 || code == 403) {
+                done(tr("Wavelog odrzucił zapis. Sprawdź ID stacji i uprawnienia klucza API."), true);
+            } else if (code == 400 || status == "abort" || status == "failed") {
+                done(tr("Wavelog odrzucił dane QSO. Sprawdź znak, emisję i raporty."), true);
+            } else {
+                done(tr("Brak potwierdzenia zapisu (%1). Sprawdź dziennik przed ponowną próbą.")
+                         .arg(code ? QString("HTTP %1").arg(code) : QStringLiteral("błąd połączenia")), true);
+            }
+        });
+    }
+
     void edit(QWidget *owner) {
         QDialog dialog(owner);
         dialog.setWindowTitle("Wavelog · 590Ctrl");
@@ -272,6 +313,12 @@ public:
         form->addRow(new QLabel("Klucz zostanie zapisany lokalnie w ustawieniach bez szyfrowania."));
         auto *label = new QLineEdit(name);
         form->addRow("Nazwa radia", label);
+        auto *station = new QSpinBox;
+        station->setRange(0, 2147483647);
+        station->setSpecialValueText(tr("Nie ustawiono"));
+        station->setValue(prefs.value("stationId", 0).toInt());
+        station->setToolTip(tr("Numer profilu lokalizacji stacji w Wavelog (station_profile_id). Wymagany do zapisu QSO."));
+        form->addRow(tr("ID stacji (QSO)"), station);
         auto *live = new QCheckBox("Status na żywo · WebSocket 54322");
         live->setChecked(prefs.value("ws", true).toBool());
         form->addRow(live);
@@ -303,6 +350,7 @@ public:
             prefs.setValue("url", url->text().trimmed());
             prefs.setValue("key", secret->text().trimmed());
             prefs.setValue("name", label->text().trimmed());
+            prefs.setValue("stationId", station->value());
             prefs.setValue("ws", live->isChecked());
             prefs.setValue("qsy", tuneBox->isChecked());
             prefs.setValue("mode", modes->isChecked());
