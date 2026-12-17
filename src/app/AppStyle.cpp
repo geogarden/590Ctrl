@@ -162,9 +162,9 @@ constexpr Theme kDark{"#0F1115", "#171A21", "#222733", "#2C3240", "#E6E8EB", "#8
 constexpr Theme kLight{"#EEF0F3", "#FFFFFF", "#E9ECF1", "#D0D5DD", "#1B1F27", "#667085",
                        "#2563EB", "#FFFFFF", "#D93A3F", "#1E9E5A", "#A0A7B4", "#B4BBC6"};
 
-constexpr Theme kHomeAssistantDark{"#10171F", "#1A2530", "#253442", "#354858", "#EDF6FA", "#9EB4C3",
-                                   "#53CEF3", "#131E27", "#FF5965", "#52D69A", "#8195A3", "#506678",
-                                   "#08232E", "#30080C"};
+constexpr Theme kHomeAssistantDark{"#0D1015", "#15191F", "#20252E", "#303641", "#EFF0F4", "#ABB4C3",
+                                   "#63738A", "#11151C", "#FA626B", "#53C795", "#818995", "#505968",
+                                   "#FFFFFF", "#27090C"};
 constexpr Theme kHomeAssistantLight{"#EAF1F5", "#FFFFFF", "#EDF4F7", "#C9D9E1", "#142A38", "#496474",
                                     "#006B93", "#F5F9FB", "#BB263D", "#127650", "#687D8A", "#A1B8C6"};
 
@@ -297,6 +297,26 @@ QAbstractSpinBox > QLineEdit, QComboBox > QLineEdit, QTableView QLineEdit { bord
 QTabBar::tab { padding: 6px 12px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
 QTabBar::tab:selected { background: @control; color: @accent; font-weight: bold; }
 QTabBar::tab:hover:!selected { background: @control; }
+)");
+    }
+    if (g_appearance == Appearance::HomeAssistantDark) {
+        sheet += QStringLiteral(R"(
+QFrame[panel="true"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0.35,
+        stop:0 #262120, stop:0.40 #1A1B21, stop:1 #12171F);
+    border: 1px solid #795434; border-radius: 15px;
+}
+QFrame[rule="true"] { background: #433B36; }
+QLabel[heading="true"] { color: #C0CAD9; }
+QLabel[chip="true"] { background: #1D222B; border-color: #3D414A; }
+QPushButton, QToolButton { border-color: #272C35; }
+QPushButton:hover, QToolButton:hover { border-color: #98704D; }
+QPushButton:checked, QToolButton:checked { background: @accent; color: @onAccent; border-color: #738299; }
+QPushButton:checked:disabled, QToolButton:checked:disabled { background: #343C49; color: @dim; }
+QPushButton:focus, QToolButton:focus { border-color: #B88B64; }
+QTabBar::tab:selected { background: #262D39; color: @text; border-bottom: 2px solid #AC7950; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: #956B48; }
+QMenu::item:selected, QMenuBar::item:selected { background: #374354; color: @text; }
 )");
     }
     const std::pair<const char *, const char *> colors[] = {
