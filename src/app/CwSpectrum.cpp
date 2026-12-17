@@ -1,21 +1,18 @@
 #include "CwSpectrum.h"
 
-#include "AppStyle.h"
-
 #include <QPainter>
-#include <QPainterPath>
+#include <QPolygonF>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <QLinearGradient>
 
 namespace {
 
 constexpr double kStepHz = 5;
-constexpr float kFallDb = 1.5f;        // a frame, 25 frames a second
+constexpr float kFallDb = 5.f;        // a frame, 25 frames a second
 constexpr float kMinSpanDb = 36;       // noise stays low in the display until a signal stands this far above it
-constexpr float kBelowFloorDb = 6;
+constexpr float kBelowFloorDb = 4;
 constexpr float kHeadroomDb = 3;
 constexpr float kQuietestFloorDb = -100;
 constexpr int kLabelStepHz = 400;
@@ -25,8 +22,8 @@ QRgb signalColor(float db)
 {
     // Relative to the local noise floor, so strong stations do not wash out weak traces.
     static constexpr int stops[][3] = {
-        {3, 2, 2}, {7, 3, 4}, {24, 5, 8}, {60, 11, 17},
-        {108, 19, 30}, {162, 37, 46}, {209, 63, 68}, {248, 116, 113}, {255, 206, 191}
+        {0, 0, 0}, {16, 0, 2}, {52, 1, 5}, {99, 3, 13},
+        {160, 9, 29}, {167, 40, 100}, {108, 108, 244}, {199, 205, 255}, {255, 255, 255}
     };
     const float t = std::clamp((db + 6.f) / 5.f, 0.f, 8.f);
     const int i = std::min(int(t), 7);
@@ -36,10 +33,6 @@ QRgb signalColor(float db)
     return qRgb(channel(0), channel(1), channel(2));
 }
 
-QColor reticleColor()
-{
-    return darkAppearance() ? QColor(0xE5, 0x48, 0x4D) : QColor(0xD9, 0x3A, 0x3F);
-}
 
 }   // namespace
 
@@ -79,7 +72,7 @@ void CwSpectrum::start()
         m_scaled = false;
         m_spectrum.reset();
         m_waterfall = QImage(m_spectrum.bins(), 200, QImage::Format_RGB32);
-        m_waterfall.fill(qRgb(3, 2, 2));
+        m_waterfall.fill(qRgb(0, 0, 0));
     }
     update();
 }
@@ -144,7 +137,7 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const QPalette pal = palette();
     const QColor line = pal.color(QPalette::Dark);
     const QColor dim = pal.color(QPalette::PlaceholderText);
-    const QColor accent(238, 239, 242);
+    const QColor accent(187, 190, 245);
 
     // The same box as the decoded text beside it.
     const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
@@ -160,10 +153,10 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const QRectF plot = box.adjusted(1, 4, -1, -scaleHeight);
     auto xAt = [&](double hz) { return plot.left() + (hz - kLowHz) / (kHighHz - kLowHz) * plot.width(); };
 
-    const qreal divider = std::round(plot.top() + plot.height() * 0.48);
+    const qreal divider = std::round(plot.top() + plot.height() * 0.69);
     const QRectF scope(plot.left(), plot.top(), plot.width(), divider - plot.top());
     const QRectF waterfall(plot.left(), divider, plot.width(), plot.bottom() - divider);
-    p.fillRect(plot, QColor(4, 4, 5));
+    p.fillRect(plot, Qt::black);
     if (m_running && m_scaled && !m_waterfall.isNull()) {
         p.save();
         p.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -175,12 +168,13 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::Antialiasing, false);
     // Only the spectrum has a grid. Leave the waterfall pixels untouched.
     p.setClipRect(scope);
-    p.setPen(QPen(QColor(195, 195, 200, 30), 1, Qt::SolidLine));
-    for (int i = 1; i <= 2; ++i) {
-        const qreal y = scope.top() + scope.height() * i / 3;
+    p.setPen(QPen(QColor(185, 185, 190, 118), 1, Qt::SolidLine));
+    const int divisions = std::clamp(int(scope.height() / 15), 3, 10);
+    for (int i = 0; i < divisions; ++i) {
+        const qreal y = scope.top() + scope.height() * i / divisions;
         p.drawLine(QPointF(scope.left(), y), QPointF(scope.right(), y));
     }
-    p.setPen(QPen(QColor(195, 195, 200, 30), 1));
+    p.setPen(QPen(QColor(175, 175, 180, 62), 1));
     for (int hz = kLabelStepHz; hz < kHighHz; hz += kLabelStepHz)
         p.drawLine(QPointF(xAt(hz), scope.top()), QPointF(xAt(hz), scope.bottom()));
     p.restore();
@@ -203,46 +197,16 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     if (m_running && m_scaled) {
         const float bottomDb = m_floor - kBelowFloorDb;
         const float spanDb = std::max(kMinSpanDb, m_top + kHeadroomDb - bottomDb);
-        QPainterPath trace;
+        // One solid column per FFT bin, centred on the waterfall sample.
+        p.save();
+        p.setClipRect(scope);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        const double binWidth = plot.width() * kStepHz / (kHighHz - kLowHz);
         for (int b = 0; b < m_spectrum.bins(); ++b) {
             const double level = std::clamp((m_trace[size_t(b)] - bottomDb) / spanDb, 0.f, 1.f);
-            const QPointF point(xAt(m_spectrum.frequency(b)), scope.bottom() - level * scope.height());
-            if (b == 0)
-                trace.moveTo(point);
-            else
-                trace.lineTo(point);
-        }
-        QPainterPath fill = trace;
-        fill.lineTo(scope.bottomRight());
-        fill.lineTo(scope.bottomLeft());
-        fill.closeSubpath();
-        p.save();
-        p.setClipRect(scope);
-        QLinearGradient wash(scope.topLeft(), scope.bottomLeft());
-        wash.setColorAt(0, QColor(248, 248, 250, 225));
-        wash.setColorAt(0.5, QColor(187, 190, 197, 138));
-        wash.setColorAt(1, QColor(85, 86, 92, 48));
-        p.fillPath(fill, wash);
-        p.setPen(QPen(accent, 1.25));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(trace);
-        p.restore();
-    }
-    // Sparse labels above the trace, staying clear of the pitch pointer.
-    if (m_running && m_scaled && scope.height() >= 3 * metrics.height()) {
-        p.save();
-        p.setClipRect(scope);
-        p.setPen(QColor(206, 206, 210, 165));
-        qreal lastRight = scope.left();
-        for (int hz = kLabelStepHz; hz < kHighHz; hz += kLabelStepHz) {
-            const QString label = QString::number(hz);
-            const int w = metrics.horizontalAdvance(label);
-            const qreal x = xAt(hz);
-            const qreal left = xAt(m_pitchHz) < x && x + w + 5 < scope.right() ? x + 5 : x - w - 5;
-            if (left < lastRight + 3 || (xAt(m_pitchHz) > left - 5 && xAt(m_pitchHz) < left + w + 5))
-                continue;
-            p.drawText(QPointF(left, scope.top() + metrics.ascent() + 2), label);
-            lastRight = left + w;
+            const double x = xAt(m_spectrum.frequency(b));
+            const double h = level * scope.height();
+            p.fillRect(QRectF(x - binWidth / 2, divider - h, std::max(1.0, binWidth), h), accent);
         }
         p.restore();
     }
@@ -253,21 +217,18 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         p.drawText(plot.adjusted(8, 0, -8, 0), Qt::AlignCenter | Qt::TextWordWrap, m_message);
     }
 
-    // The reticle: a line at the pitch, with a pointer at each end.
-    if (m_pitchHz >= kLowHz && m_pitchHz <= kHighHz) {
-        const QColor red = reticleColor();
+    // The marker ends at the divider to keep the waterfall unobstructed.
+    if (!note && m_pitchHz >= kLowHz && m_pitchHz <= kHighHz) {
+        const QColor red(248, 8, 8);
         const double x = std::round(xAt(m_pitchHz)) + 0.5;
-        if (!note) {   // the line would run through the words
-            p.setPen(QPen(QColor(198, 50, 56, 175), 1.0));
-            p.drawLine(QPointF(x, box.top() + 1), QPointF(x, plot.bottom()));
-        }
+        const double w = std::clamp(scope.width() * 0.023, 5.0, 12.0);
+        const double h = std::min(w * 1.9, scope.height() * 0.2);
+        p.setPen(QPen(red, 1.5));
+        p.drawLine(QPointF(x, scope.top()), QPointF(x, divider));
         p.setPen(Qt::NoPen);
         p.setBrush(red);
-        const double w = 4.5, h = 6;
-        p.drawPolygon(QPolygonF({QPointF(x - w, box.top() + 1), QPointF(x + w, box.top() + 1),
-                                 QPointF(x, box.top() + 1 + h)}));
-        p.drawPolygon(QPolygonF({QPointF(x - w, plot.bottom()), QPointF(x + w, plot.bottom()),
-                                 QPointF(x, plot.bottom() - h)}));
+        p.drawPolygon(QPolygonF({QPointF(x - w, scope.top()), QPointF(x + w, scope.top()),
+                                 QPointF(x, scope.top() + h)}));
     }
 
     // Draw last, outside the spectrum clip, so both edges stay visible.
