@@ -41,6 +41,7 @@
 #include <QMediaDevices>
 #include <QPermissions>
 #include <QPainter>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QSplitter>
 #include <QDateTime>
@@ -1064,9 +1065,40 @@ QWidget *MainWindow::createVfoPanel()
     auto *boxLayout = new QHBoxLayout(vfoBox);
     boxLayout->setContentsMargins(4, 4, 10, 4);
     boxLayout->setSpacing(12);
-    boxLayout->addWidget(new VfoTxMeters(m_radio, vfoBox));
+    auto *vfoMeters = new VfoTxMeters(m_radio, vfoBox);
+    boxLayout->addWidget(vfoMeters);
     boxLayout->addLayout(digits, 1);
     boxLayout->addLayout(buttons);
+
+    // TS-590 amber display. Keep the rest of the application on its selected theme.
+    vfoBox->setObjectName(QStringLiteral("kenwoodVfo"));
+    vfoBox->setStyleSheet(QStringLiteral(R"(
+        QFrame#kenwoodVfo { background: #171613; border: 1px solid #62523c; }
+        #kenwoodVfo QPushButton { background: #302d28; color: #ffcd84; border-color: #60523f; }
+        #kenwoodVfo QPushButton:hover, #kenwoodVfo QPushButton:focus { border-color: #ffb041; }
+        #kenwoodVfo QPushButton:checked, #kenwoodVfo QPushButton:pressed {
+            background: #ffac35; color: #211609; border-color: #ffc465;
+        }
+        #kenwoodVfo QPushButton:disabled { background: #26241f; color: #a89474; border-color: #463f34; }
+        #kenwoodVfo QAbstractSpinBox, #kenwoodVfo QLineEdit {
+            background: #100f0d; color: #ffc059; border-color: #58472f;
+            selection-background-color: #ffac35; selection-color: #211609;
+        }
+        #kenwoodVfo QAbstractSpinBox:disabled, #kenwoodVfo QLineEdit:disabled { color: #aa926e; }
+        #kenwoodVfo QLabel[dim="true"] { color: #dda252; }
+        #kenwoodVfo #txIndicator:disabled { color: #a89474; border-color: #514638; }
+        #kenwoodVfo #txIndicator:enabled { color: white; background: #ca3228; }
+    )"));
+    QPalette amber = vfoBox->palette();
+    amber.setColor(QPalette::Base, QColor(23, 22, 19));
+    amber.setColor(QPalette::Text, QColor(255, 190, 80));
+    amber.setColor(QPalette::WindowText, QColor(255, 190, 80));
+    amber.setColor(QPalette::PlaceholderText, QColor(221, 149, 56));
+    amber.setColor(QPalette::Accent, QColor(255, 212, 125));
+    amber.setColor(QPalette::Mid, QColor(139, 93, 37));
+    m_vfoA->setPalette(amber);
+    m_vfoB->setPalette(amber);
+    vfoMeters->setPalette(amber);
 
     // Peak readout at half the size of the main VFO digits.
     m_sMeter = new SMeter(kVfoAPointSize / 2);
