@@ -16,7 +16,7 @@
 #include <memory>
 #include <vector>
 
-namespace ts590 { class MultiCwPanel; }
+namespace ts590 { class MultiCwPanel; class WavelogBridge; }
 class QStackedWidget;
 class QAction;
 class QBoxLayout;
@@ -124,6 +124,7 @@ private:
     void editQrzAccount();
     void lookUpCall();
     void logContact();
+    void logContactTo(bool toWavelog);
     void showLookup(const qrz::LookupResponse &response);
     void setQrzStatus(const QString &text, bool error = false);   // replaces both lines
     void refreshQrzStatus();
@@ -279,6 +280,8 @@ private:
     bool m_qrzStatusError = false;
     QLineEdit *m_qrzCall = nullptr;
     QPushButton *m_qrzLookupButton = nullptr;
+    ts590::WavelogBridge *m_wavelog = nullptr;
+    QPushButton *m_wavelogButton = nullptr;
     QPushButton *m_qrzLogButton = nullptr;
     QComboBox *m_qrzMode = nullptr;
     QLineEdit *m_qrzRstSent = nullptr;
