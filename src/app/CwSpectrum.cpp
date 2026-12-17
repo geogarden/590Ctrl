@@ -151,7 +151,13 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const QFontMetrics metrics(small);
     const int scaleHeight = metrics.height() + 5;
     const QRectF plot = box.adjusted(1, 4, -1, -scaleHeight);
-    auto xAt = [&](double hz) { return plot.left() + (hz - kLowHz) / (kHighHz - kLowHz) * plot.width(); };
+    // Give each side of the CW pitch half the plot, keeping both band edges.
+    const bool centered = m_pitchHz > kLowHz && m_pitchHz < kHighHz;
+    const double pivot = centered ? m_pitchHz : (kLowHz + kHighHz) / 2.0;
+    auto xAt = [&](double hz) {
+        const double span = hz < pivot ? pivot - kLowHz : kHighHz - pivot;
+        return plot.center().x() + (hz - pivot) * plot.width() / (2 * span);
+    };
 
     const qreal divider = std::round(plot.top() + plot.height() * 0.30);
     const QRectF scope(plot.left(), plot.top(), plot.width(), divider - plot.top());
@@ -161,7 +167,12 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         p.save();
         p.setRenderHint(QPainter::SmoothPixmapTransform);
         // Align the centre of each edge bin with the corresponding frequency tick.
-        p.drawImage(waterfall, m_waterfall, QRectF(0.5, 0, m_waterfall.width() - 1, m_waterfall.height()));
+        const double mid = 0.5 + (pivot - kLowHz) / kStepHz;
+        const double half = waterfall.width() / 2;
+        p.drawImage(QRectF(waterfall.left(), divider, half, waterfall.height()), m_waterfall,
+                    QRectF(0.5, 0, mid - 0.5, m_waterfall.height()));
+        p.drawImage(QRectF(waterfall.center().x(), divider, half, waterfall.height()), m_waterfall,
+                    QRectF(mid, 0, m_waterfall.width() - 0.5 - mid, m_waterfall.height()));
         p.restore();
     }
     p.save();
@@ -179,7 +190,13 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         p.drawLine(QPointF(xAt(hz), scope.top()), QPointF(xAt(hz), scope.bottom()));
     p.restore();
 
-    // The frequency scale along the bottom.
+    // Reserve room for the pitch label even when a nearby scale mark is close.
+    const QString pitchLabel = QString::number(m_pitchHz);
+    const double pitchHalf = metrics.horizontalAdvance(pitchLabel) / 2.0;
+    if (centered) {
+        p.setPen(dim);
+        p.drawText(QPointF(plot.center().x() - pitchHalf, box.bottom() - 3), pitchLabel);
+    }
     for (int hz = kLowHz + kTickStepHz; hz < kHighHz; hz += kTickStepHz) {
         const double x = std::round(xAt(hz)) + 0.5;
         const bool labelled = hz % kLabelStepHz == 0;
@@ -188,7 +205,10 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         if (labelled) {
             p.setPen(dim);
             const QString text = QString::number(hz);
-            p.drawText(QPointF(x - metrics.horizontalAdvance(text) / 2.0, box.bottom() - 3), text);
+            const double w = metrics.horizontalAdvance(text) / 2.0;
+            if ((!centered || std::abs(x - plot.center().x()) > w + pitchHalf + 5)
+                && x - w >= plot.left() && x + w <= plot.right())
+                p.drawText(QPointF(x - w, box.bottom() - 3), text);
         }
     }
     p.setPen(QPen(line, 1));
@@ -201,12 +221,13 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         p.save();
         p.setClipRect(scope);
         p.setRenderHint(QPainter::Antialiasing, false);
-        const double binWidth = plot.width() * kStepHz / (kHighHz - kLowHz);
         for (int b = 0; b < m_spectrum.bins(); ++b) {
             const double level = std::clamp((m_trace[size_t(b)] - bottomDb) / spanDb, 0.f, 1.f);
-            const double x = xAt(m_spectrum.frequency(b));
+            const double hz = m_spectrum.frequency(b);
+            const double left = xAt(hz - kStepHz / 2);
+            const double right = xAt(hz + kStepHz / 2);
             const double h = level * scope.height();
-            p.fillRect(QRectF(x - binWidth / 2, divider - h, std::max(1.0, binWidth), h), accent);
+            p.fillRect(QRectF(left, divider - h, std::max(1.0, right - left), h), accent);
         }
         p.restore();
     }
@@ -220,7 +241,7 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     // The marker ends at the divider to keep the waterfall unobstructed.
     if (!note && m_pitchHz >= kLowHz && m_pitchHz <= kHighHz) {
         const QColor red(248, 8, 8);
-        const double x = std::round(xAt(m_pitchHz)) + 0.5;
+        const double x = xAt(m_pitchHz);
         const double w = std::clamp(scope.width() * 0.023, 5.0, 12.0);
         const double h = std::min(w * 1.9, scope.height() * 0.2);
         p.setPen(QPen(red, 1.5));
