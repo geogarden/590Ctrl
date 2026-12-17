@@ -16,6 +16,8 @@
 #include <memory>
 #include <vector>
 
+namespace ts590 { class MultiCwPanel; }
+class QStackedWidget;
 class QAction;
 class QBoxLayout;
 class QButtonGroup;
@@ -243,6 +245,9 @@ private:
     QPushButton *m_cwSendButton = nullptr;
     QPushButton *m_cwStopButton = nullptr;
     QLabel *m_cwQueueLabel = nullptr;
+    ts590::MultiCwPanel *m_multiCw = nullptr;
+    QPushButton *m_multiButton = nullptr;
+    QStackedWidget *m_rxPages = nullptr;
     QWidget *m_decoderGroup = nullptr;
     QWidget *m_decoderChoice = nullptr;     // Radio | DeepCW, when there are both
     QButtonGroup *m_decoderButtons = nullptr;
