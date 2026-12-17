@@ -417,10 +417,10 @@ MainWindow::MainWindow(QWidget *parent)
     }
 
     QMenu *toolsMenu = menuBar()->addMenu(tr("&Tools"));
-    auto *wavelog = new WavelogBridge(m_radio, [this] {
+    m_wavelog = new WavelogBridge(m_radio, [this] {
         return !m_portCombo || m_portCombo->currentData().toString() == kSimulatorPort;
     }, this);
-    toolsMenu->addAction(tr("Wavelog…"), this, [this, wavelog] { wavelog->edit(this); });
+    toolsMenu->addAction(tr("Wavelog…"), this, [this] { m_wavelog->edit(this); });
     toolsMenu->addAction(tr("TCI Server…"), this, &MainWindow::editTciServer);
 
     // On macOS the About roles move these into the application menu.
@@ -2164,6 +2164,10 @@ QWidget *MainWindow::createQrzPage()
     auto *logRow = new QHBoxLayout;
     logRow->addWidget(m_qrzComment, 1);
     logRow->addWidget(m_qrzLogButton);
+    m_wavelogButton = new QPushButton(tr("Zapisz w Wavelog"));
+    m_wavelogButton->setToolTip(tr("Zapisz jedno QSO w Wavelog z bieżącym czasem UTC. Nie wymaga konta QRZ."));
+    connect(m_wavelogButton, &QPushButton::clicked, this, [this] { logContactTo(true); });
+    logRow->addWidget(m_wavelogButton);
 
     m_qrzStatus = new QLabel;
     m_qrzStatus->setWordWrap(true);
@@ -3210,6 +3214,11 @@ void MainWindow::showLookup(const qrz::LookupResponse &response)
 
 void MainWindow::logContact()
 {
+    logContactTo(false);
+}
+
+void MainWindow::logContactTo(bool toWavelog)
+{
     const QString call = m_qrzCall->text().trimmed().toUpper();
     if (call.isEmpty()) {
         setQrzStatus(tr("Enter the callsign to log."), true);
@@ -3219,7 +3228,7 @@ void MainWindow::logContact()
         setQrzStatus(tr("Connect to the radio first: the QSO's frequency and mode come from it."), true);
         return;
     }
-    if (!m_qrz.hasLogbookKey() || stationCallsign().isEmpty()) {
+    if (!toWavelog && (!m_qrz.hasLogbookKey() || stationCallsign().isEmpty())) {
         editQrzAccount();
         if (!m_qrz.hasLogbookKey() || stationCallsign().isEmpty()) {
             setQrzStatus(tr("Logging needs your station callsign and QRZ Logbook API key (Account…)."), true);
@@ -3229,7 +3238,8 @@ void MainWindow::logContact()
 
     qrz::Qso qso;
     qso.call = call;
-    qso.stationCall = stationCallsign();
+    if (!toWavelog)
+        qso.stationCall = stationCallsign();
     qso.timeOn = QDateTime::currentDateTimeUtc();
     qso.txHz = m_radio.frequency(m_radio.txVfo());
     if (m_radio.split())
@@ -3247,6 +3257,27 @@ void MainWindow::logContact()
     qso.rstRcvd = m_qrzRstRcvd->text().trimmed();
     qso.txPower = m_radio.txPower();
     qso.comment = m_qrzComment->text().trimmed();
+    if (toWavelog) {
+        static const QRegularExpression validCall(QStringLiteral("^[A-Z0-9]+(?:/[A-Z0-9]+)*$"));
+        if (!validCall.match(call).hasMatch() || qso.mode.isEmpty()
+            || qso.comment.contains('<') || qso.mode.contains('<') || qso.submode.contains('<')
+            || qso.rstSent.contains('<') || qso.rstRcvd.contains('<')) {
+            setQrzStatus(tr("Sprawdź znak i emisję. Usuń znak < z pól QSO."), true);
+            return;
+        }
+        if (!m_wavelogButton->isEnabled()) return;
+        m_wavelogButton->setEnabled(false);
+        setQrzStatus(tr("Wavelog · zapisywanie QSO z %1…").arg(call));
+        m_wavelog->logQso(qrz::adifRecord(qso), [this, call](QString message, bool error) {
+            m_wavelogButton->setEnabled(true);
+            setQrzStatus(call + QStringLiteral(" · ") + message, error);
+            if (!error) {
+                m_wavelogButton->setEnabled(false);
+                QTimer::singleShot(2000, m_wavelogButton, [this] { m_wavelogButton->setEnabled(true); });
+            }
+        });
+        return;
+    }
     if (m_lastLookup)
         qrz::applyLookup(qso, *m_lastLookup);
 
