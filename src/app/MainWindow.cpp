@@ -1,3 +1,4 @@
+#include "PolishDescriptions.h"
 #include "MainWindow.h"
 #include "MultiCwPanel.h"
 #include <QStackedWidget>
@@ -2429,7 +2430,7 @@ void MainWindow::refreshFilters()
         combo->setVisible(present);
         if (!present)
             continue;
-        m_filterLabels[i]->setText(control.label);
+        m_filterLabels[i]->setText(polish::description(control.label));
 
         QStringList items;
         for (int hz : control.valuesHz)
@@ -3176,11 +3177,16 @@ void MainWindow::showLookup(const qrz::LookupResponse &response)
     });
     m_qrzTable->setRowCount(int(fields.size()));
     for (int row = 0; row < fields.size(); ++row) {
-        auto *label = new QTableWidgetItem(qrz::fieldLabel(fields[row].name));
+        auto *label = new QTableWidgetItem(polish::description(qrz::fieldLabel(fields[row].name)));
         label->setData(Qt::UserRole, fields[row].name);
         label->setForeground(palette().color(QPalette::PlaceholderText));
         m_qrzTable->setItem(row, 0, label);
-        m_qrzTable->setItem(row, 1, new QTableWidgetItem(qrz::fieldDisplayValue(fields[row].name, fields[row].value)));
+        const auto &key = fields[row].name;
+        QString value = qrz::fieldDisplayValue(key, fields[row].value);
+        if ((key == "eqsl" || key == "mqsl" || key == "lotw" || key == "DST")
+            && (value == "Yes" || value == "No"))
+            value = polish::description(value);
+        m_qrzTable->setItem(row, 1, new QTableWidgetItem(value));
     }
     m_qrzTable->resizeRowsToContents();
 
