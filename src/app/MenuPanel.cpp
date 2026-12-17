@@ -1,3 +1,4 @@
+#include "PolishDescriptions.h"
 #include "MenuPanel.h"
 
 #include "Radio.h"
@@ -138,7 +139,7 @@ void MenuPanel::rebuild()
         auto *number = new QTableWidgetItem(QStringLiteral("%1").arg(item.number, 3, 10, QLatin1Char('0')));
         number->setTextAlignment(Qt::AlignCenter);
         m_table->setItem(row, NumberColumn, number);
-        m_table->setItem(row, NameColumn, new QTableWidgetItem(item.name));
+        m_table->setItem(row, NameColumn, new QTableWidgetItem(polish::description(item.name)));
         for (MenuBank bank : kBanks) {
             QWidget *editor = createEditor(row, bank);
             m_rows[row].cells[int(bank)].editor = editor;
@@ -311,6 +312,7 @@ void MenuPanel::applyFilter()
     for (int row = 0; row < m_rows.size(); ++row) {
         const MenuItem &item = m_rows[row].item;
         const bool match = text.isEmpty() || item.name.contains(text, Qt::CaseInsensitive)
+                           || m_table->item(row, NameColumn)->text().contains(text, Qt::CaseInsensitive)
                            || QStringLiteral("%1").arg(item.number, 3, 10, QLatin1Char('0')).startsWith(text);
         m_table->setRowHidden(row, !match);
     }
