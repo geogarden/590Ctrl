@@ -153,7 +153,7 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const QRectF plot = box.adjusted(1, 4, -1, -scaleHeight);
     auto xAt = [&](double hz) { return plot.left() + (hz - kLowHz) / (kHighHz - kLowHz) * plot.width(); };
 
-    const qreal divider = std::round(plot.top() + plot.height() * 0.69);
+    const qreal divider = std::round(plot.top() + plot.height() * 0.30);
     const QRectF scope(plot.left(), plot.top(), plot.width(), divider - plot.top());
     const QRectF waterfall(plot.left(), divider, plot.width(), plot.bottom() - divider);
     p.fillRect(plot, Qt::black);
