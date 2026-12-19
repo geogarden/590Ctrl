@@ -11,7 +11,34 @@ does the decoding.
 
 ![590Ctrl with the tabs below the operating controls](docs/main-0.17.png)
 
-Version 0.17.4 · Licensed under the [GPL-3.0](LICENSE).
+Source version 0.18.0 · Licensed under the [GPL-3.0](LICENSE).
+
+## 0.18.0 – Panadapter (Linux, odbiór)
+
+Na openSUSE zainstaluj `rtl-sdr-devel`, `fftw3-devel` i `pkg-config`.
+W katalogu źródeł wykonaj:
+
+```sh
+pkg-config --modversion librtlsdr fftw3f
+cmake -S . -B build -DENABLE_PANADAPTER=ON -DBUILD_TESTING=ON
+cmake --build build --target 590Ctrl tst_panspectrum -j2
+ctest --test-dir build -R tst_panspectrum --output-on-failure
+```
+
+Sprawdź komunikat **Panadapter: ON**. Bez bibliotek można nadal zbudować program bez tej zakładki.
+Wcześniejsze paczki 0.17.4 nie zawierają tej funkcji.
+
+Przy wspólnej antenie przed podłączeniem SDR włącz **TX INHIBIT** (TS-590S, menu 60).
+Pozostaw blokadę włączoną. Zatrzymanie obrazu podczas TX nie chroni wejścia SDR.
+Do testów używaj tylko odbioru. Wyłącz inne aplikacje korzystające z tego samego SDR.
+
+Po połączeniu CAT wybierz VFO A lub B, otwórz **Panadapter**, wybierz numer seryjny
+odbiornika i kliknij **Start**. Dla NESDR SMArt V5 poniżej 25 MHz program włącza
+Direct Sampling Q, wyżej korzysta z tunera. Próbkowanie 2,048 MS/s, FFT 65536,
+poziomy względne w dBFS. Przy próbkowaniu bezpośrednim mogą występować sygnały lustrzane.
+Kliknięcie widma lub wodospadu przestraja aktywne VFO odbiorcze (w simplex także
+częstotliwość przyszłego nadawania). Kółko zmienia zakres, Esc zamyka pełny ekran.
+Pauza zamraża widok, Stop zwalnia urządzenie. Zakładka nie wysyła poleceń nadawania.
 
 ## New in 0.17: an advanced CW decoder and a tuning display
 

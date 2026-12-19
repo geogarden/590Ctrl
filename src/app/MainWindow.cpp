@@ -13,6 +13,9 @@
 #include "MiniWindow.h"
 #include "FrequencyDisplay.h"
 #include "SerialTransport.h"
+#ifdef HAVE_RTL_PANADAPTER
+#include "Panadapter.h"
+#endif
 #include "PortSelection.h"
 #include <utility>
 #include "SMeter.h"
@@ -334,6 +337,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_tabs->addTab(createQrzPage(), tr("QRZ"));
     m_tabs->addTab(createEqualizerPage(), tr("Equalizer"));
     m_tabs->addTab(new MenuPanel(&m_radio), tr("Menu"));
+#ifdef HAVE_RTL_PANADAPTER
+    m_tabs->addTab(createPanadapter(&m_radio), tr("Panadapter"));
+#endif
     m_tabs->addTab(createSetupPage(), tr("Setup"));   // last: the radio chip opens it
     m_tabPanel = createPanel();
     auto *tabLayout = new QVBoxLayout(m_tabPanel);
