@@ -161,7 +161,7 @@ endif()
 
 if(BUILD_TESTING)
     set(TESTS tst_catcodec tst_catlink tst_radio tst_eqpresets tst_qrz tst_tciserver tst_resampler tst_updatechecker
-        tst_cwwordformer tst_audiospectrum)
+        tst_cwwordformer tst_audiospectrum tst_portselection)
     if(DEEPCW)
         list(APPEND TESTS tst_deepcw)
     endif()

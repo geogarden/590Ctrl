@@ -15,6 +15,8 @@ struct SerialSettings {
 struct SerialPortCandidate {
     QString portName;
     QString description;
+    QString usbId;
+    bool kenwoodAlias = false;
     bool isTs590 = false;   // matches the radio's built-in CP210x USB bridge
 };
 

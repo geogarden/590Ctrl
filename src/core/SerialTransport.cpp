@@ -1,6 +1,7 @@
 #include "SerialTransport.h"
 
 #include <QSerialPortInfo>
+#include <QFileInfo>
 
 #include <algorithm>
 
@@ -101,6 +102,9 @@ void SerialTransport::onError(QSerialPort::SerialPortError error)
 QList<SerialPortCandidate> SerialTransport::availablePorts()
 {
     QList<SerialPortCandidate> ports;
+#ifdef Q_OS_LINUX
+    const QString alias = QFileInfo(QStringLiteral("/dev/kenwood")).canonicalFilePath();
+#endif
     for (const QSerialPortInfo &info : QSerialPortInfo::availablePorts()) {
 #ifdef Q_OS_MACOS
         if (info.portName().startsWith(QLatin1String("tty.")))
@@ -111,6 +115,16 @@ QList<SerialPortCandidate> SerialTransport::availablePorts()
         port.isTs590 = info.hasVendorIdentifier() && info.vendorIdentifier() == kSiliconLabsVid
                        && info.hasProductIdentifier() && info.productIdentifier() == kCp210xPid;
         port.description = info.description();
+        if (!info.serialNumber().isEmpty()) {
+            port.usbId = QStringLiteral("%1:%2:%3")
+                             .arg(info.vendorIdentifier()).arg(info.productIdentifier())
+                             .arg(info.serialNumber());
+        }
+#ifdef Q_OS_LINUX
+        port.kenwoodAlias = !alias.isEmpty() && alias == QFileInfo(info.systemLocation()).canonicalFilePath();
+        if (port.kenwoodAlias && port.usbId.isEmpty())
+            port.usbId = QStringLiteral("/dev/kenwood");
+#endif
         ports.append(port);
     }
     // With the Silicon Labs VCP driver installed, macOS lists the same CP2102

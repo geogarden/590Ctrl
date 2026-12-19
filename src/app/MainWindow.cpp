@@ -13,6 +13,8 @@
 #include "MiniWindow.h"
 #include "FrequencyDisplay.h"
 #include "SerialTransport.h"
+#include "PortSelection.h"
+#include <utility>
 #include "SMeter.h"
 #include "SimulatorTransport.h"
 #include "WheelSteps.h"
@@ -2231,33 +2233,34 @@ QWidget *MainWindow::createEqualizerPage()
 
 void MainWindow::refreshPorts()
 {
+    const QSettings settings;
     const QString current = m_portCombo->currentData().toString();
-    const QString saved = QSettings().value(QStringLiteral("serial/port")).toString();
+    const bool restore = current.isEmpty();
+    const QString name = restore ? settings.value(QStringLiteral("serial/port")).toString() : current;
+    const QString id = restore ? settings.value(QStringLiteral("serial/usbId")).toString()
+                               : m_portCombo->currentData(Qt::UserRole + 1).toString();
+    const bool legacy = restore && !settings.contains(QStringLiteral("serial/usbId"));
+    const auto ports = SerialTransport::availablePorts();
     m_portCombo->clear();
-
-    int radioIndex = -1;
-    for (const SerialPortCandidate &port : SerialTransport::availablePorts()) {
+    for (const auto &port : ports) {
         QString text = port.portName;
-        if (!port.description.isEmpty())
-            text += QStringLiteral(" — ") + port.description;
-        if (port.isTs590) {
-            text += tr(" (TS-590)");
-            if (radioIndex < 0)
-                radioIndex = m_portCombo->count();
+        if (port.kenwoodAlias || port.isTs590) {
+            text = (port.kenwoodAlias ? QStringLiteral("Kenwood TS-590S/SG — ")
+                                      : QStringLiteral("CP210x (TS-590?) — ")) + port.portName;
+            if (port.kenwoodAlias)
+                text += QStringLiteral(" (/dev/kenwood)");
+        } else if (!port.description.isEmpty()) {
+            text = port.description + QStringLiteral(" — ") + port.portName;
         }
         m_portCombo->addItem(text, port.portName);
+        const int row = m_portCombo->count() - 1;
+        m_portCombo->setItemData(row, port.usbId, Qt::UserRole + 1);
+        m_portCombo->setItemData(row, port.kenwoodAlias, Qt::UserRole + 2);
     }
     m_portCombo->addItem(tr("Simulator (no radio)"), kSimulatorPort);
-
-    // Prefer what was selected, then what was used last, then the radio.
-    for (const QString &wanted : {current, saved}) {
-        const int index = wanted.isEmpty() ? -1 : m_portCombo->findData(wanted);
-        if (index >= 0) {
-            m_portCombo->setCurrentIndex(index);
-            return;
-        }
-    }
-    m_portCombo->setCurrentIndex(radioIndex >= 0 ? radioIndex : 0);
+    m_portCombo->setPlaceholderText(tr("Wybierz port radia"));
+    m_portCombo->setCurrentIndex(name == kSimulatorPort ? m_portCombo->count() - 1
+                                                       : selectSerialPort(ports, id, name, legacy, !restore));
 }
 
 void MainWindow::toggleConnection()
@@ -2266,19 +2269,28 @@ void MainWindow::toggleConnection()
         m_radio.disconnectFromRadio();
         return;
     }
-    m_radio.connectTransport(createTransport());
+    if (auto transport = createTransport())
+        m_radio.connectTransport(std::move(transport));
 }
 
 std::unique_ptr<CatTransport> MainWindow::createTransport()
 {
+    refreshPorts();
     const QString port = m_portCombo->currentData().toString();
+    if (port.isEmpty()) {
+        showMessage(tr("Sprawdź połączenie USB i wybierz port radia."));
+        return {};
+    }
     const qint32 baud = m_baudCombo->currentData().toInt();
     QSettings settings;
     settings.setValue(QStringLiteral("serial/port"), port);
+    settings.setValue(QStringLiteral("serial/usbId"), m_portCombo->currentData(Qt::UserRole + 1).toString());
     settings.setValue(QStringLiteral("serial/baud"), baud);
     if (port == kSimulatorPort)
         return std::make_unique<SimulatorTransport>();
-    return std::make_unique<SerialTransport>(SerialSettings{port, baud});
+    const QString device = m_portCombo->currentData(Qt::UserRole + 2).toBool()
+                               ? QStringLiteral("/dev/kenwood") : port;
+    return std::make_unique<SerialTransport>(SerialSettings{device, baud});
 }
 
 void MainWindow::togglePower()
@@ -2286,7 +2298,8 @@ void MainWindow::togglePower()
     switch (m_radio.state()) {
     case Radio::State::Disconnected:
         // Wakes a radio switched off at its panel, then connects.
-        m_radio.powerOnAndConnect(createTransport());
+        if (auto transport = createTransport())
+            m_radio.powerOnAndConnect(std::move(transport));
         break;
     case Radio::State::PoweredOff:
         m_radio.setPower(true);
