@@ -12,7 +12,13 @@ constexpr int rate = 2048000;
 constexpr int size = 65536;
 constexpr double binHz = double(rate) / size;
 constexpr bool direct(int hz) { return hz < 25000000; }
-constexpr bool valid(int hz) { return hz >= 100000 && hz <= 60000000; }
+constexpr int minimumHz = 100000;
+constexpr int maximumHz = 1750000000;
+constexpr bool valid(int hz) { return hz >= minimumHz && hz <= maximumHz; }
+constexpr int captureCenter(int hz) {
+    const int upper = hz + 320000;
+    return valid(upper) && direct(hz) == direct(upper) ? upper : hz - 320000;
+}
 constexpr bool recapture(int center, int view) {
     return !center || direct(center) != direct(view) || std::abs(view - center) > 500000;
 }

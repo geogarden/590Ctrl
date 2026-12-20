@@ -29,16 +29,23 @@ Sprawdź komunikat **Panadapter: ON**. Bez bibliotek można nadal zbudować prog
 Wcześniejsze paczki 0.17.4 nie zawierają tej funkcji.
 
 Przy wspólnej antenie przed podłączeniem SDR włącz **TX INHIBIT** (TS-590S, menu 60).
-Pozostaw blokadę włączoną. Zatrzymanie obrazu podczas TX nie chroni wejścia SDR.
+Podczas podglądu pozostaw blokadę włączoną. Pauza ani Stop nie chronią wejścia SDR przed mocą nadajnika.
 Do testów używaj tylko odbioru. Wyłącz inne aplikacje korzystające z tego samego SDR.
 
-Po połączeniu CAT wybierz VFO A lub B, otwórz **Panadapter**, wybierz numer seryjny
-odbiornika i kliknij **Start**. Dla NESDR SMArt V5 poniżej 25 MHz program włącza
-Direct Sampling Q, wyżej korzysta z tunera. Próbkowanie 2,048 MS/s, FFT 65536,
-poziomy względne w dBFS. Przy próbkowaniu bezpośrednim mogą występować sygnały lustrzane.
-Kliknięcie widma lub wodospadu przestraja aktywne VFO odbiorcze (w simplex także
-częstotliwość przyszłego nadawania). Kółko zmienia zakres, Esc zamyka pełny ekran.
-Pauza zamraża widok, Stop zwalnia urządzenie. Zakładka nie wysyła poleceń nadawania.
+Otwórz **Panadapter**, wybierz Nooelec po numerze seryjnym i kliknij **Start**.
+Połączenie CAT jest opcjonalne. Wpisz częstotliwość w MHz i zatwierdź Enterem.
+Kliknięcie widma lub wodospadu przestraja wyłącznie SDR. VFO Kenwooda pozostaje bez zmian.
+Kółko zmienia szerokość widma. Esc zamyka pełny ekran. Pauza zamraża widok, Stop zwalnia odbiornik.
+
+NESDR SMArt V5 obsługuje podgląd od 0,1 do 1750 MHz. Poniżej 25 MHz działa
+Q-Branch, gdzie mogą występować sygnały lustrzane. Od 25 MHz działa tuner.
+Próbkowanie wynosi 2,048 MS/s, FFT ma 65536 punktów, a skala pokazuje dBFS.
+
+- **Wzmocnienie RF** działa z tunerem. Skrajna lewa pozycja włącza automatykę.
+  Pozostałe wartości program pobiera z odbiornika.
+- **Dopasuj** jednorazowo ustawia skalę widma, jasność i kontrast wodospadu na podstawie bieżącego sygnału.
+- **Góra** i **Zakres** ustawiają pionową skalę wykresu. **Wodospad**, **Kontrast** i **Tempo** zmieniają obraz.
+- Program zapamiętuje częstotliwość, krok, wzmocnienie i ustawienia obrazu.
 
 ## New in 0.17: an advanced CW decoder and a tuning display
 

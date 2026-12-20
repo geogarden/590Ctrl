@@ -24,6 +24,10 @@ int main() {
         if (!frame.pixels(view+2000000,50000,1000).empty()) return 5;
     }
     if (!recapture(24999999,25000000) || recapture(center,view)) return 6;
-    if (valid(0) || !valid(14025000) || valid(70000000)) return 7;
+    if (valid(0) || !valid(14025000) || valid(maximumHz+1) || valid(minimumHz-1)) return 7;
+    for (int hz : {minimumHz,7025000,24999999,25000000,433920000,868300000,maximumHz}) {
+        int capture = captureCenter(hz);
+        if (!valid(capture) || recapture(capture,hz) || std::abs(capture-hz)!=320000) return 8;
+    }
     return 0;
 }
