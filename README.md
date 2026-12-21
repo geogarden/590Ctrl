@@ -13,39 +13,29 @@ does the decoding.
 
 Source version 0.18.0 · Licensed under the [GPL-3.0](LICENSE).
 
-## 0.18.0 – Panadapter (Linux, odbiór)
+## 0.18.0 – Pasmo z odbiornika TS-590
 
-Na openSUSE zainstaluj `rtl-sdr-devel`, `fftw3-devel` i `pkg-config`.
-W katalogu źródeł wykonaj:
+Zakładka **Pasmo** pokazuje poziomy wodospad audio po filtrze odbiornika.
+Korzysta z tego samego wejścia USB co dekoder CW. W razie potrzeby wybierz
+kodek radia w **Tools → TCI Server**. Do podglądu nie trzeba uruchamiać serwera TCI
+ani instalować RTL-SDR czy FFTW.
+
+- Oś pionowa pokazuje częstotliwość audio w Hz. Nowe dane pojawiają się z prawej.
+- W CW i CW-R znacznik pokazuje ton CW odczytany przez CAT.
+- Wybierz zakres 0–3000, 300–1000, 0–1500 lub 0–3600 Hz i czas historii od 4 do 20 s.
+- Suwaki **Tło** i **Zakres** zmieniają kolory bez zmiany poziomu audio w radiu.
+- **Pauza** zatrzymuje obraz. **Wyczyść** kasuje historię. Przy wykryciu TX podgląd czeka na RX.
+
+### openSUSE i KDE
+
+W katalogu źródeł z zainstalowanymi zależnościami Qt 6.8+ wykonaj:
 
 ```sh
-pkg-config --modversion librtlsdr fftw3f
-cmake -S . -B build -DENABLE_PANADAPTER=ON -DBUILD_TESTING=ON
-cmake --build build --target 590Ctrl tst_panspectrum -j2
-ctest --test-dir build -R tst_panspectrum --output-on-failure
+bash scripts/install-kde.sh
 ```
 
-Sprawdź komunikat **Panadapter: ON**. Bez bibliotek można nadal zbudować program bez tej zakładki.
-Wcześniejsze paczki 0.17.4 nie zawierają tej funkcji.
-
-Przy wspólnej antenie przed podłączeniem SDR włącz **TX INHIBIT** (TS-590S, menu 60).
-Podczas podglądu pozostaw blokadę włączoną. Pauza ani Stop nie chronią wejścia SDR przed mocą nadajnika.
-Do testów używaj tylko odbioru. Wyłącz inne aplikacje korzystające z tego samego SDR.
-
-Otwórz **Panadapter**, wybierz Nooelec po numerze seryjnym i kliknij **Start**.
-Połączenie CAT jest opcjonalne. Wpisz częstotliwość w MHz i zatwierdź Enterem.
-Kliknięcie widma lub wodospadu przestraja wyłącznie SDR. VFO Kenwooda pozostaje bez zmian.
-Kółko zmienia szerokość widma. Esc zamyka pełny ekran. Pauza zamraża widok, Stop zwalnia odbiornik.
-
-NESDR SMArt V5 obsługuje podgląd od 0,1 do 1750 MHz. Poniżej 25 MHz działa
-Q-Branch, gdzie mogą występować sygnały lustrzane. Od 25 MHz działa tuner.
-Próbkowanie wynosi 2,048 MS/s, FFT ma 65536 punktów, a skala pokazuje dBFS.
-
-- **Wzmocnienie RF** działa z tunerem. Skrajna lewa pozycja włącza automatykę.
-  Pozostałe wartości program pobiera z odbiornika.
-- **Dopasuj** jednorazowo ustawia skalę widma, jasność i kontrast wodospadu na podstawie bieżącego sygnału.
-- **Góra** i **Zakres** ustawiają pionową skalę wykresu. **Wodospad**, **Kontrast** i **Tempo** zmieniają obraz.
-- Program zapamiętuje częstotliwość, krok, wzmocnienie i ustawienia obrazu.
+Skrypt buduje jeden program i rejestruje go w menu bieżącego użytkownika.
+Pozostaw katalog źródeł i katalog kompilacji na miejscu, ponieważ skrót wskazuje na te pliki.
 
 ## New in 0.17: an advanced CW decoder and a tuning display
 

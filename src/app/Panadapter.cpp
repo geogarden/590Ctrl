@@ -1,506 +1,172 @@
 #include "Panadapter.h"
-#include <QDoubleSpinBox>
-#include <QSpinBox>
-#include <QSignalBlocker>
-#include <memory>
-#include <utility>
-#include "PanSpectrum.h"
-#include <rtl-sdr.h>
-
+#include "AudioSpectrum.h"
 #include <QComboBox>
-#include <QDialog>
-#include <QHBoxLayout>
-#include <QImage>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QSettings>
 #include <QSlider>
-#include <QThread>
-#include <QTimer>
 #include <QVBoxLayout>
-#include <atomic>
-#include <functional>
-#include <cstring>
-#include <QPolygonF>
-#include <QWheelEvent>
-#include <QLinearGradient>
-#include <QPen>
-#include <QFont>
-#include <QByteArray>
-#include <QKeyEvent>
-#include <mutex>
+#include <algorithm>
+#include <cmath>
 
-namespace {
-
-
-// Only this worker owns the device. A one-frame mailbox bounds GUI latency.
-class Receiver final : public QThread {
-    std::mutex lock;
-    pan::Frame latest;
-    QString error;
-    std::vector<int> available;
-    void fail(const QString &message) {
-        std::lock_guard guard(lock);
-        error = message;
-    }
-    void run() override {
-        int index = serial.isEmpty() ? fallbackIndex : rtlsdr_get_index_by_serial(serial.constData());
-        rtlsdr_dev_t *raw = nullptr;
-        if (index < 0 || rtlsdr_open(&raw, index) < 0 || !raw)
-            return fail("Nie można otworzyć SDR. Sprawdź USB i inne programy.");
-        std::unique_ptr<rtlsdr_dev_t, decltype(&rtlsdr_close)> device(raw, rtlsdr_close);
-        pan::Spectrum fft;
-        if (!fft.ready() || rtlsdr_set_sample_rate(raw, pan::rate) < 0)
-            return fail("Błąd FFT lub próbkowania SDR");
-        std::vector<int> steps;
-        const int n=rtlsdr_get_tuner_gains(raw,nullptr);
-        if (n>0 && n<=1024) {
-            steps.resize(n);
-            if (rtlsdr_get_tuner_gains(raw,steps.data())!=n) steps.clear();
-            std::sort(steps.begin(),steps.end());
-        }
-        { std::lock_guard guard(lock); available=steps; }
-        int lastGain=automatic;
-        int center = 0;
-        std::vector<uint8_t> iq(2 * pan::size);
-        while (!isInterruptionRequested()) {
-            const int view = requested.load();
-            if (!pan::valid(view)) { msleep(50); continue; }
-            bool changed = pan::recapture(center, view);
-            if (changed) {
-                // Place the DC notch outside the centre of the displayed band.
-                center = pan::captureCenter(view);
-                int mode = pan::direct(view) ? 2 : 0;
-                if (rtlsdr_get_direct_sampling(raw) != mode) {
-                    // Switching also retunes the OLD frequency, possibly outside the tuner range.
-                    rtlsdr_set_direct_sampling(raw, mode);
-                    if (rtlsdr_get_direct_sampling(raw) != mode)
-                        return fail("Błąd zmiany trybu SDR");
-                }
-                if (rtlsdr_set_center_freq(raw,center)<0) return fail("Nie można dostroić SDR");
-            }
-            const int target=steps.empty() ? automatic : gain.load();
-            if (!pan::direct(view) && (changed || target!=lastGain)) {
-                const bool manual=target!=automatic;
-                if (rtlsdr_set_tuner_gain_mode(raw,manual ? 1 : 0)<0)
-                    return fail("Błąd ustawienia trybu wzmocnienia SDR");
-                if (manual) {
-                    const int value=*std::min_element(steps.begin(),steps.end(),[target](int a,int b){
-                        return std::abs(a-target)<std::abs(b-target);
-                    });
-                    if (rtlsdr_set_tuner_gain(raw,value)<0)
-                        return fail("Błąd wzmocnienia SDR. Wybierz Auto.");
-                }
-                lastGain=target;
-                changed=true;
-            }
-            if (changed && rtlsdr_reset_buffer(raw)<0) return fail("Błąd bufora SDR");
-            int bytes = 0;
-            if (rtlsdr_read_sync(raw, iq.data(), int(iq.size()), &bytes) < 0 || bytes != int(iq.size()))
-                return fail("Przerwany odczyt USB");
-            if (changed || paused.load()) continue;
-            auto next = fft.transform(iq.data(), center);
-            std::lock_guard guard(lock);
-            latest = std::move(next);
-        }
-    }
+class Waterfall final : public QWidget {
 public:
-    static constexpr int automatic=-10000;
-    std::atomic<int> gain{automatic};
-    std::vector<int> gains() { std::lock_guard guard(lock); return available; }
-    QByteArray serial;
-    int fallbackIndex = 0;
-    std::atomic<int> requested{0};
-    std::atomic<bool> paused{false};
-    ~Receiver() override { requestInterruption(); wait(); }
-    void begin() {
-        { std::lock_guard guard(lock); error.clear(); latest = {}; available.clear(); }
-        start();
+    ts590::AudioSpectrum dsp{0,3600,10};
+    static constexpr int bins=361, columns=500;
+    QImage history{columns,bins,QImage::Format_RGB32};
+    int head=0, low=0, high=3000, seconds=12, floorDb=-76, range=55, pitch=0;
+    int cursor=-1;
+    float peak=-140;
+    Waterfall() {
+        setMinimumSize(250,148);
+        setMouseTracking(true);
+        history.fill(0);
     }
-    QString message() { std::lock_guard guard(lock); return error; }
-    pan::Frame take() { std::lock_guard guard(lock); return std::exchange(latest, pan::Frame{}); }
-};
-
-class SdrPlot final : public QWidget {
-    QImage history;
-    std::vector<float> levels, peaks;
-    int cursor = -1;
-    int graphWidth() const { return std::max(1, width() - 48); }
-    int at(int x) const { return view + qRound(span * ((x - 40.) / graphWidth() - .5)); }
-    QColor shade(float v) const {
-        static const QColor colors[3][6] = {
-            {0x030921,0x0a317e,0x008dde,0x45e6c6,0xffcf38,0xff5620},
-            {0x090414,0x371451,0x91204b,0xf56326,0xffcb47,0xfffbea},
-            {0x010914,0x072b56,0x0a5890,0x008ec4,0x62dcec,0xeafeff}
-        };
-        double t = std::clamp((v + floorDepth) * contrast / 10000., 0., 1.) * 5;
-        int i = std::min(int(t), 4);
-        const auto *c = colors[paletteIndex];
-        auto mix = [f=t-i](int a, int b) { return qRound(a + (b-a)*f); };
-        return QColor(mix(c[i].red(),c[i+1].red()), mix(c[i].green(),c[i+1].green()),
-                      mix(c[i].blue(),c[i+1].blue()));
+    void clear() {
+        history.fill(0); head=0; dsp.reset(); peak=-140; update();
     }
-public:
-    int view = 7025000, span = 50000;
-    int topDb=-20, spanDb=100;
-    bool limits(int &noise,int &strong) const {
-        if (levels.empty()) return false;
-        auto sample=levels;
-        auto q=sample.begin()+sample.size()/4;
-        std::nth_element(sample.begin(),q,sample.end());
-        noise=qRound(*q);
-        strong=int(std::ceil(*std::max_element(sample.begin(),sample.end())));
-        return true;
-    }
-    int floorDepth = 100, contrast = 145, speed = 2, paletteIndex = 0;
-    bool peak = true, live = false;
-    QString status;
-    std::function<void(int)> tune, zoom;
-    SdrPlot() { setToolTip("Kliknij, aby wyśrodkować widmo SDR · rolka zmienia zakres"); setMinimumSize(260,190); setMouseTracking(true); setCursor(Qt::CrossCursor); }
-    void clear() { history = {}; levels.clear(); peaks.clear(); update(); }
-    void append(const pan::Frame &frame) {
-        const int w = graphWidth(), h = height() - height()*2/5 - 26;
-        auto values = frame.pixels(view,span,w);
-        if (values.empty()) return;
-        if (history.size() != QSize(w,h)) {
-            history = QImage(w,h,QImage::Format_RGB32);
-            history.fill(0x030921);
-            peaks.clear();
+    void append() {
+        const auto &levels=dsp.levels();
+        peak=-140;
+        for(int i=0;i<bins;++i) {
+            if(i*10>=low && i*10<=high) peak=std::max(peak,levels[i]);
+            history.setPixel(head,bins-1-i,qRgb(qBound(0,qRound(levels[i]+140),140),0,0));
         }
-        levels = std::move(values);
-        if (peaks.empty()) peaks = levels;
-        const int stride = history.bytesPerLine();
-        auto *bits = history.bits();
-        std::memmove(bits + stride*speed,bits,stride*(h-speed));
-        for (int i=0;i<w;++i) {
-            peaks[i] = std::max(peaks[i]-.45f,levels[i]);
-            auto rgb = shade(levels[i]).rgb();
-            for (int j=0;j<speed;++j) history.setPixel(i,j,rgb);
-        }
+        head=(head+1)%columns;
         update();
     }
-    void resizeEvent(QResizeEvent *) override { clear(); }
-    void mouseMoveEvent(QMouseEvent *e) override { cursor=int(e->position().x()); update(); }
-    void leaveEvent(QEvent *) override { cursor=-1; update(); }
-    void mousePressEvent(QMouseEvent *e) override {
-        int x=int(e->position().x());
-        if (live && !levels.empty() && e->button()==Qt::LeftButton && x>=40 && x<width()-8)
-            tune(at(x));
+    static QRgb color(double v) {
+        static constexpr QRgb ramp[]={0xff020e28,0xff052458,0xff00589a,0xff00afce,
+                                      0xff45f4ed,0xffc1ffe4,0xffffed73,0xfffffcf0};
+        double x=qBound(0.,v,1.)*7;
+        int n=std::min(int(x),6);
+        auto mix=[&](int a,int b){return qRound(a+(b-a)*(x-n));};
+        auto a=ramp[n], b=ramp[n+1];
+        return qRgb(mix(qRed(a),qRed(b)),mix(qGreen(a),qGreen(b)),mix(qBlue(a),qBlue(b)));
     }
-    void wheelEvent(QWheelEvent *e) override { zoom(e->angleDelta().y()>0 ? -1 : 1); e->accept(); }
+    QRect chart() const { return QRect(48,12,width()-60,height()-39); }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        cursor=chart().contains(e->pos())?e->pos().y():-1; update();
+    }
+    void leaveEvent(QEvent *) override {cursor=-1;update();}
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        p.fillRect(rect(), QColor("#070e19"));
-        int w=graphWidth(), h=height()*2/5, y=h+26;
-        QFont font=p.font(); font.setPixelSize(11); p.setFont(font);
-        if (!history.isNull()) p.drawImage(QRect(40,y,w,height()-y),history);
-        for (int i=0;i<=4;++i) {
-            int top=8+(h-12)*i/4;
-            p.setPen(QColor("#26354a")); p.drawLine(40,top,40+w,top);
-            p.setPen(QColor("#a1b7cf")); p.drawText(0,top-8,36,16,Qt::AlignCenter,QString::number(topDb-i*spanDb/4));
+        p.fillRect(rect(),QColor("#081420"));
+        const QRect r=chart();
+        const int count=seconds*25, rows=(high-low)/10+1;
+        QRgb lut[141];
+        for(int i=0;i<=140;++i) lut[i]=color((i-140-floorDb)/double(range));
+        QImage strip(count,rows,QImage::Format_RGB32);
+        for(int y=0;y<rows;++y) {
+            auto line=reinterpret_cast<QRgb*>(strip.scanLine(y));
+            auto src=reinterpret_cast<const QRgb*>(history.constScanLine(bins-1-high/10+y));
+            for(int x=0;x<count;++x) line[x]=lut[qRed(src[(head+columns-count+x)%columns])];
         }
-        int ticks=std::max(2,w/98);
-        for (int i=0;i<=ticks;++i) {
-            int x=40+w*i/ticks;
-            p.setPen(QColor("#26354a")); p.drawLine(x,0,x,h);
-            p.setPen(QColor("#afc3df"));
-            p.drawText(std::clamp(x-45,0,width()-90),h,90,26,Qt::AlignCenter,
-                       QString::number(at(x)/1e6,'f',span<=10000?4:3));
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(r,strip);
+        auto f=font(); f.setPixelSize(11);p.setFont(f);
+        auto pos=[&](int hz){return r.bottom()-qRound((hz-low)*(r.height()-1.)/(high-low));};
+        int step=100;
+        for(int d:{100,200,250,500,1000}) {
+            step=d;
+            if(d*r.height()>=(high-low)*21) break;
         }
-        auto trace=[&](const std::vector<float> &v, QColor pen, bool fill) {
-            if (v.empty()) return;
-            QPolygonF path;
-            for (int i=0;i<int(v.size());++i)
-                path << QPointF(40+i*double(w)/v.size(),8+(h-12)*std::clamp((topDb-double(v[i]))/spanDb,0.,1.));
-            p.setPen(pen); p.drawPolyline(path);
-            if (fill) {
-                path << QPointF(40+w,h) << QPointF(40,h);
-                QLinearGradient g(0,0,0,h);
-                g.setColorAt(0,QColor(35,180,255,170)); g.setColorAt(1,QColor(13,66,156,25));
-                p.setPen(Qt::NoPen); p.setBrush(g); p.drawPolygon(path);
-            }
+        for(int hz=((low+step-1)/step)*step;hz<=high;hz+=step) {
+            int y=pos(hz);
+            p.setPen(QColor(160,205,255,37));p.drawLine(r.left(),y,r.right(),y);
+            p.setPen(QColor("#adcae2"));p.drawText(0,y-9,41,18,Qt::AlignRight|Qt::AlignVCenter,QString::number(hz));
+        }
+        for(int i=0;i<=4;++i) {
+            int x=r.left()+(r.width()-1)*i/4;
+            p.setPen(QColor(155,205,240,38));p.drawLine(x,r.top(),x,r.bottom());
+            p.setPen(QColor("#9eb9d1"));
+            p.drawText(x-20-(i==4?8:0),r.bottom()+4,40,18,Qt::AlignCenter,
+                       i==4?"teraz":QString("−%1 s").arg(seconds*(4-i)/4));
+        }
+        p.drawText(7,r.bottom()+17,"Hz");
+        auto mark=[&](int y,QString label,QColor c){
+            p.setPen(QPen(c,1,Qt::DashLine));p.drawLine(r.left(),y,r.right(),y);
+            QRect tag(r.right()-89,qBound(r.top(),y-9,r.bottom()-18),89,18);
+            p.fillRect(tag,QColor("#091728"));p.setPen(c);p.drawText(tag,Qt::AlignCenter,label);
         };
-        trace(levels,QColor("#57ddff"),true);
-        if (peak) trace(peaks,QColor(255,189,78,140),false);
-        p.setPen(QColor("#ff9940"));
-        p.drawLine(40+w/2,0,40+w/2,h);
-        p.drawLine(40+w/2,y,40+w/2,height());
-        if (cursor>=40 && cursor<40+w) {
-            p.setPen(QPen(Qt::white,1,Qt::DashLine)); p.drawLine(cursor,0,cursor,height());
-            int left=std::clamp(cursor-55,0,width()-110);
-            p.fillRect(left,0,110,21,QColor("#283d56")); p.setPen(Qt::white);
-            p.drawText(left,0,110,21,Qt::AlignCenter,QString::number(at(cursor)/1e6,'f',6)+" MHz");
-        }
-        if (!status.isEmpty()) {
-            p.fillRect(0,y,width(),height()-y,QColor(5,12,25,175)); p.setPen(QColor("#ffc486"));
-            p.drawText(10,y,width()-20,height()-y,Qt::AlignCenter|Qt::TextWordWrap,status);
-        }
+        if(pitch>0 && pitch>=low && pitch<=high)
+            mark(pos(pitch),QString("CW  %1 Hz").arg(pitch),QColor("#ffc36b"));
+        if(cursor>=r.top() && cursor<=r.bottom())
+            mark(cursor,QString("%1 Hz").arg(low+qRound((r.bottom()-cursor)*(high-low)/double(r.height()-1))),Qt::white);
     }
 };
 
-class Panel final : public QWidget {
-    QDoubleSpinBox *dial = new QDoubleSpinBox;
-    Receiver rx;
-    SdrPlot *plot = new SdrPlot;
-    QComboBox *devices = new QComboBox;
-    QComboBox *range = new QComboBox;
-    QPushButton *start = new QPushButton("Start");
-    QPushButton *freeze = new QPushButton("Pauza");
-    QLabel *info = new QLabel;
-    QSlider *rf=new QSlider(Qt::Horizontal);
-    QLabel *gainLabel=new QLabel;
-    std::vector<int> gains;
-    void updateGain() {
-        const int value=rx.gain.load();
-        const bool direct=pan::direct(plot->view);
-        rf->setEnabled(!direct && !gains.empty());
-        const QString label=direct ? "Q-Branch" :
-            value==Receiver::automatic ? "Auto" : QLocale().toString(value/10.,'f',1)+" dB";
-        if (gainLabel->text()!=label) gainLabel->setText(label);
-    }
-    bool running = false;
-
-    static QString key(const QString &item) { return "panadapter/" + item; }
-    void scan() {
-        devices->clear();
-        const QString saved = QSettings().value(key("serial")).toString();
-        int match = -1;
-        const int count = int(rtlsdr_get_device_count());
-        for (int i=0; i<count; ++i) {
-            char sn[256]{};
-            if (rtlsdr_get_device_usb_strings(i,nullptr,nullptr,sn)<0) continue;
-            const QString serial = QString::fromLatin1(sn);
-            devices->addItem("RTL-SDR · " + (serial.isEmpty() ? QString::number(i) : serial),serial);
-            devices->setItemData(devices->count()-1, i, Qt::UserRole+1);
-            if (serial==saved) match=devices->count()-1;
-        }
-        if (!saved.isEmpty() && match<0) devices->setCurrentIndex(-1);
-        else if (match>=0) devices->setCurrentIndex(match);
-        devices->setPlaceholderText("Wybierz SDR");
-    }
-    void refresh() {
-        rx.paused=freeze->isChecked();
-        rx.requested=plot->view;
-        plot->live=running && !rx.paused.load() && rx.isRunning();
-        if (!running) plot->status=rx.message().isEmpty() ? "Podłącz RTL-SDR i kliknij Start" : rx.message();
-        else if (freeze->isChecked()) plot->status="Pauza";
-        else plot->status.clear();
-        const QString label=QString("%1 · dBFS").arg(pan::direct(plot->view) ? "Q-Branch" : "R820T");
-        if (info->text()!=label) info->setText(label);
-        if (running && rx.isRunning() && gains.empty()) {
-            gains=rx.gains();
-            if (!gains.empty()) {
-                const QSignalBlocker block(rf);
-                rf->setRange(0,int(gains.size()));
-                int pos=0;
-                const int target=rx.gain.load();
-                if (target!=Receiver::automatic) {
-                    pos=1+int(std::min_element(gains.begin(),gains.end(),[target](int a,int b){
-                        return std::abs(a-target)<std::abs(b-target);
-                    })-gains.begin());
-                    rx.gain=gains[pos-1];
-                }
-                rf->setValue(pos);
-            }
-        }
-        updateGain();
-        if (plot->live) {
-            auto frame=rx.take();
-            if (frame.center) plot->append(frame);
-        }
-        plot->update();
-    }
-public:
-    void showEvent(QShowEvent *event) override {
-        QWidget::showEvent(event);
-        if (!running && devices->count()==0) scan();
-        refresh();
-    }
-    Panel() {
-        auto *layout=new QVBoxLayout(this);
-        auto *top=new QHBoxLayout;
-        layout->addLayout(top);
-        auto *scanButton=new QPushButton("↻");
-        start->setToolTip("Osobna antena RX. Podgląd nie steruje radiem. Pauza nie chroni wejścia SDR przed sygnałem TX.");
-        scanButton->setToolTip("Odśwież odbiorniki");
-        top->addWidget(devices,1); top->addWidget(scanButton); top->addWidget(start);
-        top->addWidget(freeze);
-        auto *full=new QPushButton("⛶");
-        full->setToolTip("Pełny ekran · Esc aby wrócić"); top->addWidget(full);
-        auto *tuning=new QHBoxLayout;
-        layout->addLayout(tuning);
-        tuning->addWidget(new QLabel("SDR · RX"));
-        dial->setDecimals(6);
-        dial->setRange(pan::minimumHz/1e6,pan::maximumHz/1e6);
-        dial->setKeyboardTracking(false);
-        dial->setSuffix(" MHz");
-        dial->setToolTip("Środek widma · Enter zatwierdza · kliknięcie na wykresie stroi tylko SDR");
-        int saved=QSettings().value(key("sdrHz"),plot->view).toInt();
-        if (pan::valid(saved)) plot->view=saved;
-        dial->setValue(plot->view/1e6);
-        tuning->addWidget(dial,1);
-        auto *step=new QComboBox;
-        for (int hz : {10,100,1000,5000,10000,25000,100000,1000000})
-            step->addItem(hz<1000 ? QString::number(hz)+" Hz" : QString::number(hz/1000)+" kHz",hz);
-        step->setToolTip("Krok strojenia SDR");
-        step->setCurrentIndex(std::clamp(QSettings().value(key("step"),2).toInt(),0,step->count()-1));
-        dial->setSingleStep(step->currentData().toInt()/1e6);
-        connect(step,&QComboBox::currentIndexChanged,this,[this,step](int i){
-            dial->setSingleStep(step->itemData(i).toInt()/1e6);
-            QSettings().setValue(key("step"),i);
+Panadapter::Panadapter() {
+    auto layout=new QVBoxLayout(this);
+    layout->setContentsMargins(2,4,2,2);
+    auto top=new QHBoxLayout;
+    layout->addLayout(top);
+    info=new QLabel("Audio USB");
+    info->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    top->addWidget(info,1);
+    pause=new QPushButton("Pauza");pause->setCheckable(true);
+    top->addWidget(pause);
+    auto clear=new QPushButton("Wyczyść");top->addWidget(clear);
+    view=new Waterfall;layout->addWidget(view,1);
+    connect(clear,&QPushButton::clicked,view,&Waterfall::clear);
+    connect(pause,&QPushButton::toggled,this,[this](bool on){pause->setText(on?"Wznów":"Pauza");});
+    auto row=new QHBoxLayout;layout->addLayout(row);
+    auto band=new QComboBox;
+    band->addItems({"0–3000 Hz","300–1000 Hz","0–1500 Hz","0–3600 Hz"});
+    row->addWidget(band);
+    auto speed=new QComboBox;speed->addItems({"4 s","8 s","12 s","20 s"});row->addWidget(speed);
+    auto option=[this](QComboBox *box,QString key,int def,auto apply){
+        box->setCurrentIndex(qBound(0,QSettings().value(key,def).toInt(),box->count()-1));
+        apply(box->currentIndex());
+        connect(box,&QComboBox::currentIndexChanged,this,[this,key,apply](int i){
+            if(i<0) return;
+            apply(i);QSettings().setValue(key,i);view->update();
         });
-        tuning->addWidget(new QLabel("Krok"));
-        tuning->addWidget(step);
-        tuning->addWidget(info);
-        connect(dial,&QDoubleSpinBox::valueChanged,this,[this](double mhz){
-            plot->view=qRound(mhz*1e6);
-            plot->clear();
-            rx.take();
-            QSettings().setValue(key("sdrHz"),plot->view);
-            refresh();
-        });
-        layout->addWidget(plot,1);
-        auto *tools=new QHBoxLayout;
-        layout->addLayout(tools);
-        for (int k : {5,10,25,50,100,200,500}) range->addItem(QString::number(k)+" kHz",k*1000);
-        auto *colors=new QComboBox;
-        colors->addItems({"Klasyczna","Ognista","Błękitna"});
-        auto *hold=new QPushButton("Szczyty");
-        tools->addWidget(range); tools->addWidget(colors); tools->addWidget(hold);
-        auto *fit=new QPushButton("Dopasuj");
-        fit->setToolTip("Ustaw skalę widma i jasność wodospadu według aktualnego sygnału");
-        tools->addWidget(fit);
-        auto *gainRow=new QHBoxLayout;
-        layout->addLayout(gainRow);
-        gainRow->addWidget(new QLabel("Wzmocnienie RF"));
-        rf->setObjectName("rfGain");
-        rf->setRange(0,0);
-        rf->setMinimumWidth(55);
-        rf->setToolTip("Skrajnie w lewo = Auto. Ręczne wzmocnienie działa tylko z tunerem od 25 MHz.");
-        rx.gain=std::clamp(QSettings().value(key("rfTenths"),Receiver::automatic).toInt(),Receiver::automatic,1000);
-        gainRow->addWidget(rf,1);
-        gainLabel->setMinimumWidth(76);
-        gainRow->addWidget(gainLabel);
-        connect(rf,&QSlider::valueChanged,this,[this](int i){
-            if (i<0 || i>int(gains.size())) return;
-            rx.gain=i ? gains[i-1] : Receiver::automatic;
-            QSettings().setValue(key("rfTenths"),rx.gain.load());
-            plot->clear();
-            rx.take();
-            updateGain();
-        });
-        auto scale=[&](QString text,QString id,int lo,int hi,int &v) {
-            auto *box=new QSpinBox;
-            box->setObjectName(id);
-            box->setRange(lo,hi);
-            box->setSingleStep(4);
-            box->setSuffix(" dB");
-            box->setValue(QSettings().value(key(id),v).toInt());
-            v=box->value();
-            gainRow->addWidget(new QLabel(text));
-            gainRow->addWidget(box);
-            connect(box,&QSpinBox::valueChanged,this,[this,id,&v](int x){
-                v=x; plot->update(); QSettings().setValue(key(id),x);
-            });
-            return box;
+    };
+    option(band,"rxScope/band",0,[this](int i){
+        const int ends[]={3000,1000,1500,3600};
+        view->low=i==1?300:0;view->high=ends[i];
+    });
+    option(speed,"rxScope/time",2,[this](int i){view->seconds=(i==3?20:(i+1)*4);});
+    auto levels=new QHBoxLayout;layout->addLayout(levels);
+    auto slider=[this,levels](QString text,QString key,int min,int max,int *v){
+        auto label=new QLabel;levels->addWidget(label);
+        auto control=new QSlider(Qt::Horizontal);control->setRange(min,max);
+        control->setValue(QSettings().value(key,*v).toInt());levels->addWidget(control,1);
+        auto change=[this,label,text,v](int value){
+            *v=value;label->setText(QString("%1 %2 dB").arg(text).arg(value));view->update();
         };
-        auto *topDb=scale("Góra","topDb",-120,0,plot->topDb);
-        topDb->setSuffix(" dBFS");
-        auto *spanDb=scale("Zakres","spanDb",12,140,plot->spanDb);
-        auto *sliders=new QHBoxLayout;
-        layout->addLayout(sliders);
-        auto slider=[&](QString name,QString option,int lo,int hi,int &value) {
-            auto *s=new QSlider(Qt::Horizontal);
-            s->setObjectName(option); s->setMinimumWidth(32); s->setRange(lo,hi);
-            s->setValue(QSettings().value(key(option),value).toInt());
-            value=s->value();
-            sliders->addWidget(new QLabel(name)); sliders->addWidget(s,1);
-            connect(s,&QSlider::valueChanged,this,[&value](int v){value=v;});
-            connect(s,&QSlider::valueChanged,this,[option](int v){QSettings().setValue(key(option),v);});
-            return s;
-        };
-        auto *depth=slider("Wodospad","level",20,155,plot->floorDepth);
-        auto *contrast=slider("Kontrast","contrast",50,500,plot->contrast);
-        connect(fit,&QPushButton::clicked,this,[this,depth,contrast,topDb,spanDb]{
-            int noise,strong;
-            if (!plot->limits(noise,strong)) return;
-            const int upper=std::min(0,std::max(strong+5,noise+18));
-            topDb->setValue(upper);
-            spanDb->setValue(4*((upper-noise+11)/4));
-            depth->setValue(5-noise);
-            contrast->setValue(10000/std::max(20,strong-noise+8));
-        });
-        slider("Tempo","speed",1,5,plot->speed);
-        auto option=[this](QPushButton *b,QString name) {
-            b->setCheckable(true);
-            b->setChecked(QSettings().value(key(name),true).toBool());
-            connect(b,&QPushButton::toggled,this,[name](bool v){QSettings().setValue(key(name),v);});
-        };
-        option(hold,"peak");
-        plot->peak=hold->isChecked();
-        connect(hold,&QPushButton::toggled,this,[this](bool on){plot->peak=on;});
-        freeze->setCheckable(true);
-        connect(freeze,&QPushButton::toggled,this,[this](bool on){freeze->setText(on?"Wznów":"Pauza");refresh();});
-        connect(range,&QComboBox::currentIndexChanged,this,[this](int i){
-            plot->span=range->itemData(i).toInt(); plot->clear(); QSettings().setValue(key("span"),i);
-        });
-        range->setCurrentIndex(std::clamp(QSettings().value(key("span"),3).toInt(),0,6));
-        plot->span=range->currentData().toInt();
-        connect(colors,&QComboBox::currentIndexChanged,this,[this](int i){
-            plot->paletteIndex=i; plot->clear(); QSettings().setValue(key("palette"),i);
-        });
-        colors->setCurrentIndex(std::clamp(QSettings().value(key("palette"),0).toInt(),0,2));
-        plot->zoom=[this](int delta){range->setCurrentIndex(std::clamp(range->currentIndex()+delta,0,6));};
-        plot->tune=[this](int hz){
-            if (plot->live && running && rx.isRunning() && pan::valid(hz) && !freeze->isChecked())
-                dial->setValue(hz/1e6);
-        };
-        connect(scanButton,&QPushButton::clicked,this,&Panel::scan);
-        connect(start,&QPushButton::clicked,this,[this,scanButton]{
-            if (running) { rx.requestInterruption(); start->setEnabled(false); return; }
-            if (devices->currentIndex()<0) {
-                scan();
-                if (devices->currentIndex()<0) {
-                    devices->setPlaceholderText(devices->count() ? "Wybierz SDR" : "Brak SDR");
-                    return;
-                }
-            }
-            rx.fallbackIndex=devices->currentData(Qt::UserRole+1).toInt();
-            rx.serial=devices->currentData().toString().toLatin1();
-            QSettings().setValue(key("serial"),QString::fromLatin1(rx.serial));
-            gains.clear();
-            running=true;
-            plot->clear(); freeze->setChecked(false);
-            devices->setEnabled(false); scanButton->setEnabled(false); start->setText("Stop");
-            refresh(); rx.begin();
-        });
-        connect(&rx,&QThread::finished,this,[this,scanButton]{
-            running=false;
-            start->setEnabled(true); start->setText("Start");
-            devices->setEnabled(true); scanButton->setEnabled(true);
-            plot->clear(); refresh();
-        });
-        connect(full,&QPushButton::clicked,this,[this,layout]{
-            auto *dialog=new QDialog(this);
-            dialog->setWindowTitle("590Ctrl · Panadapter · Esc");
-            auto *box=new QVBoxLayout(dialog);
-            auto *back=new QPushButton("Wróć · Esc");
-            box->addWidget(back,0,Qt::AlignRight);
-            box->addWidget(plot,1);
-            connect(back,&QPushButton::clicked,dialog,&QDialog::reject);
-            connect(dialog,&QDialog::finished,this,[this,layout,dialog]{
-                layout->insertWidget(2,plot,1); plot->show(); dialog->deleteLater();
-            });
-            dialog->setWindowModality(Qt::WindowModal);
-            dialog->showFullScreen();
-        });
-        auto *clock=new QTimer(this);
-        connect(clock,&QTimer::timeout,this,[this]{if (isVisible() || plot->isVisible()) refresh();});
-        clock->start(40);
-        refresh();
-    }
-};
+        change(control->value());
+        connect(control,&QSlider::valueChanged,this,[change,key](int value){change(value);QSettings().setValue(key,value);});
+    };
+    slider("Tło","rxScope/floor",-130,-25,&view->floorDb);
+    slider("Zakres","rxScope/range",15,100,&view->range);
+    auto scale=new QLabel;QImage bar(156,9,QImage::Format_RGB32);
+    for(int x=0;x<156;++x) for(int y=0;y<9;++y) bar.setPixel(x,y,Waterfall::color(x/155.));
+    scale->setPixmap(QPixmap::fromImage(bar));scale->setScaledContents(true);
+    scale->setMaximumHeight(9);scale->setMinimumWidth(15);scale->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    row->addSpacing(8);row->addWidget(scale,1);
+    auto peak=new QLabel;peak->setMinimumWidth(peak->fontMetrics().horizontalAdvance("Szczyt −140 dBFS")+10);peak->setObjectName("rxPeak");row->addWidget(peak);
 }
-QWidget *createPanadapter(ts590::Radio *) { return new Panel; }
+bool Panadapter::wanted() const {return isVisible() && !pause->isChecked();}
+void Panadapter::status(const QString &label,bool receiving,int pitch) {
+    if(live!=receiving) view->dsp.reset();
+    live=receiving;
+    info->setText(pause->isChecked()?"Pauza":label);
+    info->setToolTip(label);
+    if(view->pitch!=pitch){view->pitch=pitch;view->update();}
+    findChild<QLabel*>("rxPeak")->setText(live && view->peak>-140?
+        QString("Szczyt %1 dBFS").arg(qRound(view->peak)):"— dBFS");
+}
+void Panadapter::feed(const QList<float> &stereo) {
+    if(!live || !wanted()) return;
+    float mono[ts590::AudioSpectrum::kHop];
+    for(qsizetype i=0;i<stereo.size()/2;) {
+        const auto n=std::min<qsizetype>(ts590::AudioSpectrum::kHop,stereo.size()/2-i);
+        for(int j=0;j<n;++j) mono[j]=.5f*(stereo[2*(i+j)]+stereo[2*(i+j)+1]);
+        if(view->dsp.push(mono,n)) view->append();
+        i+=n;
+    }
+}

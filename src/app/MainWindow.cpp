@@ -13,9 +13,7 @@
 #include "MiniWindow.h"
 #include "FrequencyDisplay.h"
 #include "SerialTransport.h"
-#ifdef HAVE_RTL_PANADAPTER
 #include "Panadapter.h"
-#endif
 #include "PortSelection.h"
 #include <utility>
 #include "SMeter.h"
@@ -337,9 +335,46 @@ MainWindow::MainWindow(QWidget *parent)
     m_tabs->addTab(createQrzPage(), tr("QRZ"));
     m_tabs->addTab(createEqualizerPage(), tr("Equalizer"));
     m_tabs->addTab(new MenuPanel(&m_radio), tr("Menu"));
-#ifdef HAVE_RTL_PANADAPTER
-    m_tabs->addTab(createPanadapter(&m_radio), tr("Panadapter"));
-#endif
+    auto *scope = new Panadapter;
+    m_tabs->addTab(scope, QStringLiteral("Pasmo"));
+    connect(&m_radioAudio, &RadioAudio::captured, scope, [this, scope](const QList<float> &frames) {
+        if (!m_radio.transmitting() && m_radioAudio.isHeldBy(scope))
+            scope->feed(frames);
+    });
+    auto *scopeTimer = new QTimer(scope);
+    connect(scopeTimer, &QTimer::timeout, scope, [this, scope, retry = 0]() mutable {
+        if (!scope->wanted()) {
+            if (m_radioAudio.isHeldBy(scope))
+                m_radioAudio.drop(scope);
+            scope->status({}, false, 0);
+            retry = 0;
+            return;
+        }
+        if (m_radio.transmitting()) {
+            scope->status(QStringLiteral("TX  ·  Podgląd wstrzymany"), false, 0);
+            return;
+        }
+        if (!m_radioAudio.isHeldBy(scope)) {
+            if (retry > 0) { --retry; return; }
+            QString error;
+            if (holdRadioAudio(scope, &error) != AudioHold::Held) {
+                scope->status(error.isEmpty() ? QStringLiteral("Oczekiwanie na audio USB") : error, false, 0);
+                retry = 12;
+                return;
+            }
+        }
+        const bool connected = m_radio.state() == Radio::State::Connected;
+        const auto pitch = m_radio.cwPitch();
+        const int tone = connected && isCwMode(m_radio.mode()) && pitch ? cwPitchHz(*pitch) : 0;
+        QString label = QStringLiteral("RX  ·  Audio USB");
+        if (connected && m_radio.rxVfo() != Vfo::Memory) {
+            const double mhz = m_radio.frequency(m_radio.rxVfo()) / 1e6;
+            label = QStringLiteral("RX  ·  %1 MHz  ·  Audio USB")
+                    .arg(QString::number(mhz, 'f', 6).replace(QLatin1Char('.'), QLatin1Char(',')));
+        }
+        scope->status(label, true, tone);
+    });
+    scopeTimer->start(200);
     m_tabs->addTab(createSetupPage(), tr("Setup"));   // last: the radio chip opens it
     m_tabPanel = createPanel();
     auto *tabLayout = new QVBoxLayout(m_tabPanel);
