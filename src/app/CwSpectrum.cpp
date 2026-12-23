@@ -12,7 +12,7 @@
 namespace {
 
 constexpr double kStepHz = 5;
-constexpr float kFallDb = 2.5f;      // dB per frame for the upper trace only (25 fps)
+constexpr float kFallDb = 1.25f;     // dB per frame for the upper trace only (25 fps)
 constexpr float kMinSpanDb = 36;       // noise stays low in the display until a signal stands this far above it
 constexpr float kBelowFloorDb = 4;
 constexpr float kHeadroomDb = 3;
