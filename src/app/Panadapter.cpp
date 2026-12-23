@@ -1,4 +1,5 @@
 #include "Panadapter.h"
+#include "CwPalette.h"
 #include "AudioSpectrum.h"
 #include <QComboBox>
 #include <QLabel>
@@ -37,15 +38,6 @@ public:
         head=(head+1)%columns;
         update();
     }
-    static QRgb color(double v) {
-        static constexpr QRgb ramp[]={0xff020e28,0xff052458,0xff00589a,0xff00afce,
-                                      0xff45f4ed,0xffc1ffe4,0xffffed73,0xfffffcf0};
-        double x=qBound(0.,v,1.)*7;
-        int n=std::min(int(x),6);
-        auto mix=[&](int a,int b){return qRound(a+(b-a)*(x-n));};
-        auto a=ramp[n], b=ramp[n+1];
-        return qRgb(mix(qRed(a),qRed(b)),mix(qGreen(a),qGreen(b)),mix(qBlue(a),qBlue(b)));
-    }
     QRect chart() const { return QRect(48,12,width()-60,height()-39); }
     void mouseMoveEvent(QMouseEvent *e) override {
         cursor=chart().contains(e->pos())?e->pos().y():-1; update();
@@ -57,7 +49,7 @@ public:
         const QRect r=chart();
         const int count=seconds*25, rows=(high-low)/10+1;
         QRgb lut[141];
-        for(int i=0;i<=140;++i) lut[i]=color((i-140-floorDb)/double(range));
+        for(int i=0;i<=140;++i) lut[i]=cwPalette::color((i-140-floorDb)/double(range));
         QImage strip(count,rows,QImage::Format_RGB32);
         for(int y=0;y<rows;++y) {
             auto line=reinterpret_cast<QRgb*>(strip.scanLine(y));
@@ -92,7 +84,7 @@ public:
             p.fillRect(tag,QColor("#091728"));p.setPen(c);p.drawText(tag,Qt::AlignCenter,label);
         };
         if(pitch>0 && pitch>=low && pitch<=high)
-            mark(pos(pitch),QString("CW  %1 Hz").arg(pitch),QColor("#ffc36b"));
+            mark(pos(pitch),QString("CW  %1 Hz").arg(pitch),QColor::fromRgb(cwPalette::pitch));
         if(cursor>=r.top() && cursor<=r.bottom())
             mark(cursor,QString("%1 Hz").arg(low+qRound((r.bottom()-cursor)*(high-low)/double(r.height()-1))),Qt::white);
     }
@@ -144,7 +136,7 @@ Panadapter::Panadapter() {
     slider("Tło","rxScope/floor",-130,-25,&view->floorDb);
     slider("Zakres","rxScope/range",15,100,&view->range);
     auto scale=new QLabel;QImage bar(156,9,QImage::Format_RGB32);
-    for(int x=0;x<156;++x) for(int y=0;y<9;++y) bar.setPixel(x,y,Waterfall::color(x/155.));
+    for(int x=0;x<156;++x) for(int y=0;y<9;++y) bar.setPixel(x,y,cwPalette::color(x/155.));
     scale->setPixmap(QPixmap::fromImage(bar));scale->setScaledContents(true);
     scale->setMaximumHeight(9);scale->setMinimumWidth(15);scale->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     row->addSpacing(8);row->addWidget(scale,1);
