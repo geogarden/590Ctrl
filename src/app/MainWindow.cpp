@@ -49,6 +49,12 @@
 #include <QPainter>
 #include <QPalette>
 #include <QPlainTextEdit>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
+#include <QSyntaxHighlighter>
+#include <QTextBlock>
+#include <QTextCharFormat>
+#include <utility>
 #include <QSplitter>
 #include <QDateTime>
 #include <QPushButton>
@@ -73,6 +79,82 @@
 using namespace ts590;
 
 namespace {
+
+// Keep highlighting separate from the decoded text, including when word formation rewrites it.
+class CwCallPicker final : public QSyntaxHighlighter
+{
+public:
+    CwCallPicker(QPlainTextEdit *view, std::function<void(QString)> pick)
+        : QSyntaxHighlighter(view->document()), m_view(view), m_pick(std::move(pick))
+    {
+        view->viewport()->installEventFilter(this);
+        view->setToolTip(QObject::tr("Kliknij pogrubiony znak, aby użyć go w makrach CW."));
+    }
+
+protected:
+    void highlightBlock(const QString &text) override
+    {
+        QTextCharFormat bold;
+        bold.setFontWeight(QFont::Bold);
+        auto matches = calls().globalMatch(text);
+        while (matches.hasNext()) {
+            const auto match = matches.next();
+            setFormat(int(match.capturedStart()), int(match.capturedLength()), bold);
+        }
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease) {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            const QPoint point = mouse->position().toPoint();
+            const bool plain = mouse->button() == Qt::LeftButton && mouse->modifiers() == Qt::NoModifier;
+            if (event->type() == QEvent::MouseButtonPress) {
+                m_pressed = plain ? callAt(point) : QString();
+                m_start = point;
+            } else {
+                const QString pressed = m_pressed;
+                m_pressed.clear();
+                if (plain && !pressed.isEmpty() && (point - m_start).manhattanLength() < QApplication::startDragDistance()
+                    && pressed == callAt(point) && !m_view->textCursor().hasSelection())
+                    m_pick(pressed);
+            }
+        }
+        return QSyntaxHighlighter::eventFilter(watched, event);
+    }
+
+private:
+    static const QRegularExpression &calls()
+    {
+        // Same prefix and suffix forms as CwWordFormer, bounded by whole tokens.
+        static const QRegularExpression pattern(QStringLiteral(
+            "(?<![A-Z0-9/])(?:[A-Z0-9]{1,4}/)?(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,4}(?:/[A-Z0-9]{1,4})?(?![A-Z0-9/])"),
+            QRegularExpression::CaseInsensitiveOption);
+        return pattern;
+    }
+
+    QString callAt(QPoint point) const
+    {
+        const QTextCursor cursor = m_view->cursorForPosition(point);
+        const QRect caret = m_view->cursorRect(cursor);
+        if (point.y() < caret.top() || point.y() > caret.bottom())
+            return {};
+        const int offset = cursor.positionInBlock() - (point.x() < caret.left() ? 1 : 0);
+        const QString block = cursor.block().text();
+        auto matches = calls().globalMatch(block);
+        while (matches.hasNext()) {
+            const auto match = matches.next();
+            if (offset >= match.capturedStart() && offset < match.capturedEnd())
+                return match.captured().toUpper();
+        }
+        return {};
+    }
+
+    QPlainTextEdit *m_view;
+    std::function<void(QString)> m_pick;
+    QString m_pressed;
+    QPoint m_start;
+};
 
 // Reuse the RM readings already polled by Radio for the main meter.
 class VfoTxMeters final : public QWidget
@@ -2094,7 +2176,36 @@ QWidget *MainWindow::createCwPage()
     right->addWidget(m_decoderGroup, 1);
     right->addLayout(entryRow);
 
-    auto addMacro = [this](QHBoxLayout *row, const QString &label, const QString &key,
+    auto *callField = new QLineEdit;
+    callField->setPlaceholderText(tr("Znak RX"));
+    callField->setClearButtonEnabled(true);
+    callField->setMaxLength(20);
+    callField->setToolTip(tr("Kliknij znak w RX lub wpisz go tutaj. Makra wstawią go w miejsce [CALL]."));
+    callField->setValidator(new QRegularExpressionValidator(
+        QRegularExpression(QStringLiteral("[A-Za-z0-9/]*")), callField));
+    // Only re-expand untouched previews. Never overwrite an operator's edits.
+    connect(m_cwEdit, &QLineEdit::textEdited, callField, [callField] {
+        callField->setProperty("cwTemplate", QString());
+    });
+    auto pickCall = [this, callField](const QString &call) {
+        callField->setText(call);
+        QString draft = m_cwEdit->text();
+        if (!draft.isEmpty() && draft == callField->property("cwPreview").toString()
+            && !callField->property("cwTemplate").toString().isEmpty())
+            draft = callField->property("cwTemplate").toString();
+        if (draft.contains(QStringLiteral("[CALL]"), Qt::CaseInsensitive)) {
+            callField->setProperty("cwTemplate", draft);
+            draft.replace(QStringLiteral("[CALL]"), call, Qt::CaseInsensitive);
+            m_cwEdit->setText(draft);
+            callField->setProperty("cwPreview", m_cwEdit->text());
+        }
+    };
+    new CwCallPicker(m_decoderText, pickCall);
+    for (auto *view : m_multiCw->findChildren<QPlainTextEdit *>())
+        new CwCallPicker(view, pickCall);
+    connect(clearButton, &QPushButton::clicked, callField, &QLineEdit::clear);
+
+    auto addMacro = [this, callField](QHBoxLayout *row, const QString &label, const QString &key,
                            const QString &fallback) {
         const QString nameKey = QStringLiteral("cw/macroNames/") + key.section(QLatin1Char('/'), -1);
         auto *button = new QPushButton(QSettings().value(nameKey, label).toString());
@@ -2128,13 +2239,18 @@ QWidget *MainWindow::createCwPage()
             settings.setValue(key, text->text().trimmed());
         };
         connect(button, &QWidget::customContextMenuRequested, this, editMacro);
-        connect(button, &QPushButton::clicked, this, [this, readMacro, editMacro] {
-            const QString message = readMacro();
+        connect(button, &QPushButton::clicked, this, [this, callField, readMacro, editMacro] {
+            QString message = readMacro();
             if (message.isEmpty()) {
                 editMacro();
                 return;
             }
+            callField->setProperty("cwTemplate", message);
+            const QString call = callField->text().toUpper();
+            if (!call.isEmpty())
+                message.replace(QStringLiteral("[CALL]"), call, Qt::CaseInsensitive);
             m_cwEdit->setText(message);
+            callField->setProperty("cwPreview", m_cwEdit->text());
             m_cwEdit->setFocus();
             const auto token = message.indexOf(QStringLiteral("[CALL]"), 0, Qt::CaseInsensitive);
             if (token >= 0)
@@ -2154,6 +2270,7 @@ QWidget *MainWindow::createCwPage()
     addMacro(extraRow, tr("73"), QStringLiteral("cw/macros/closing"), QStringLiteral("[CALL] DE SQ2TMC TNX FER QSO 73 SK"));
     addMacro(extraRow, tr("M6"), QStringLiteral("cw/macros/extra1"), QString());
     addMacro(extraRow, tr("M7"), QStringLiteral("cw/macros/extra2"), QString());
+    extraRow->addWidget(callField, 1);
     right->addLayout(extraRow);
     right->addWidget(m_cwQueueLabel);
     right->addStretch(0);   // takes the space when the TS-590S hides the decoder
