@@ -209,9 +209,10 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     if (m_running && m_scaled) {
         const float baseDb = m_floor - kBelowFloorDb;
         const float spanDb = std::max(kMinSpanDb, m_top + kHeadroomDb - baseDb);
-        // Raise the cutoff by one grid interval without changing the waterfall.
+        // Keep the cutoff fixed relative to noise even when the widget resizes.
+        constexpr float cutoffDb = 8.f;
         const float stepDb = spanDb / divisions;
-        const float bottomDb = baseDb + stepDb;
+        const float bottomDb = m_floor + cutoffDb;
         // One solid column per FFT bin, centred on the waterfall sample.
         p.save();
         p.setClipRect(scope);
@@ -248,12 +249,12 @@ void CwSpectrum::paintEvent(QPaintEvent *)
             p.drawText(tag, Qt::AlignCenter, value);
         };
         if (scope.height() >= 2 * fm.height()) {
-            if (spacing >= 1.5 * fm.height())
-                label(scope.top() + fm.height() / 2.0, QStringLiteral("dB"));
+            const qreal bottomLabel = scope.bottom() - fm.height() / 2.0;
+            label(bottomLabel, QString::number(qRound(cutoffDb)) + QStringLiteral(" dB"));
             for (int i = 1; i < divisions; i += stride) {
-                const float aboveNoise = bottomDb - m_floor + (divisions - i) * stepDb;
-                label(scope.top() + spacing * i, QString::number(qRound(aboveNoise))
-                      + (spacing < 1.5 * fm.height() && i == 1 ? QStringLiteral(" dB") : QString()));
+                const qreal y = scope.top() + spacing * i;
+                if (y + fm.height() + 1 > bottomLabel) break;
+                label(y, QString::number(qRound(cutoffDb + (divisions - i) * stepDb)));
             }
         }
         p.restore();
