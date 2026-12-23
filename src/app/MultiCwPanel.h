@@ -16,6 +16,7 @@
 #include <QTextCursor>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -110,8 +111,73 @@ public:
     }
 };
 
+// Estimate receive speed before CWformer's buffered text output.
+// At 48 kHz, 120 samples span two cycles of the translated 800 Hz tone.
+class CwRxSpeed {
+    std::array<int, 20> marks{};
+    int pos = 0, size = 0, samples = 0, duration = 0, idle = 0;
+    double energy = 0, peak = 0;
+    bool down = false;
+    int speed = 0;
+
+    int estimate() const {
+        if (size < 6) return 0;
+        double best = 0;
+        int result = 0;
+        for (int wpm = 6; wpm <= 60; ++wpm) {
+            // Standard PARIS timing: dot = 1200 / WPM milliseconds.
+            const double dot = 480.0 / wpm;
+            int dots = 0, dashes = 0;
+            double score = 0;
+            for (int i = 0; i < size; ++i) {
+                const double units = marks[i] / dot;
+                const bool dash = units > 1.8;
+                const double error = std::abs(units / (dash ? 3.0 : 1.0) - 1);
+                if (error > 0.25) continue;
+                if (dash) ++dashes;
+                else ++dots;
+                score += 1 - error * error * 16;
+            }
+            if (dots && dashes && score >= size * 0.65 && score > best) {
+                best = score;
+                result = wpm;
+            }
+        }
+        return result;
+    }
+public:
+    int wpm() const { return speed; }
+    void add(float x) {
+        energy += double(x) * x;
+        if (++samples < 120) return;
+        samples = 0;
+        const double power = energy / 120;
+        energy = 0;
+        peak = std::max(power, peak * 0.998);
+        const bool on = power > std::max(1e-11, peak * (down ? 0.16 : 0.36));
+        if (++idle >= 1600) {
+            size = pos = speed = idle = 0;
+        }
+        if (on != down) {
+            if (down && duration >= 6 && duration <= 260) {
+                marks[pos] = duration;
+                pos = (pos + 1) % int(marks.size());
+                size = std::min(size + 1, int(marks.size()));
+                idle = 0;
+                speed = estimate();
+            }
+            down = on;
+            duration = 0;
+        }
+        if (duration < 261) ++duration;
+    }
+};
+
 class MultiCwPanel final : public QWidget {
     struct Channel {
+        CwRxSpeed meter;
+        QString prefix;
+        int last = -1;
         QLabel *label = nullptr;
         QSpinBox *tone = nullptr;
         QPlainTextEdit *view = nullptr;
@@ -142,6 +208,16 @@ class MultiCwPanel final : public QWidget {
         c.decoder = nullptr;
     }
 
+    CwRxSpeed rxSpeed;
+    int rxPitch = 0;
+    static QString speedText(int wpm) {
+        return wpm ? tr("≈%1 WPM").arg(wpm) : tr("— WPM");
+    }
+    void showSpeed(Channel &c, int wpm) {
+        if (c.last == wpm) return;
+        c.last = wpm;
+        c.label->setText(c.prefix + speedText(wpm));
+    }
     void stopField() {
         if (!field) return;
         auto *proc = field;
@@ -188,6 +264,8 @@ class MultiCwPanel final : public QWidget {
     void launch(int i) {
         auto &c = channels[i];
         retire(c);
+        c.meter = {};
+        showSpeed(c, 0);
         c.filter.reset(c.tone->value());
         auto *d = new DeepCwDecoder(this);
         c.decoder = d;
@@ -253,15 +331,36 @@ public:
         }
     }
 
+    QLabel *singleSpeed = new QLabel(speedText(0), this);
+    void resetSingle() {
+        rxPitch = 0;
+        rxSpeed = {};
+        singleSpeed->setText(speedText(0));
+    }
+    void measureSingle(const float *data, qsizetype count, int pitch) {
+        if (rxPitch != pitch) {
+            rxPitch = pitch;
+            tracker.reset(pitch);
+            rxSpeed = {};
+        }
+        for (qsizetype j = 0; j < count; ++j)
+            rxSpeed.add(tracker.next(data[j], pitch));
+        singleSpeed->setText(speedText(rxSpeed.wpm()));
+    }
+
     int engine() const { return mode; }
     void setEngine(int index) {
         mode = index;
+        rxSpeed = {};
         clearText();
         const QStringList names{tr("DeepCW"), tr("Narrow"), tr("CWformer")};
         for (int i = 0; i < 3; ++i) {
             auto &c = channels[i];
-            c.label->setText(names[i]);
-            c.label->setVisible(mode == 3 || (mode == i && mode != 0));
+            c.prefix = mode ? names[i] + QStringLiteral(" · ") : QString();
+            c.last = -1;
+            showSpeed(c, 0);
+            c.label->setToolTip(tr("Tempo odbioru z długości kropek i kresek"));
+            c.label->setVisible(!mode || mode == 3 || mode == i);
             c.tone->setVisible(!mode);
             c.view->setVisible(!mode || mode == 3 || mode == i);
             static_cast<QVBoxLayout *>(layout())->setStretch(i, (!mode || mode == 3 || mode == i) ? 1 : 0);
@@ -276,6 +375,7 @@ public:
             for (int i = 0; i < 3; ++i) launch(i);
             return;
         }
+        rxSpeed = {};
         tracker.reset(0);
         if (mode == 3) launch(0);
         if (mode != 2) launch(1);
@@ -286,6 +386,7 @@ public:
         stopField();
         for (auto &c : channels) {
             retire(c);
+            showSpeed(c, 0);
             c.view->setPlaceholderText(tr("Odbiór zatrzymany"));
         }
     }
@@ -306,6 +407,12 @@ public:
                 filtered[size_t(j)] = tracker.next(data[j], pitch);
             for (auto &c : channels)
                 if (c.decoder) c.decoder->push(filtered.data(), count);
+            if (rxPitch != pitch) {
+                rxPitch = pitch;
+                rxSpeed = {};
+            }
+            for (float sample : filtered) rxSpeed.add(sample);
+            for (auto &c : channels) showSpeed(c, rxSpeed.wpm());
             if (field) {
                 if (field->bytesToWrite() > 12 * 48000 * 2) {
                     fieldError(tr("CWformer nie nadąża z odbiorem audio."));
@@ -323,6 +430,8 @@ public:
             for (qsizetype j = 0; j < count; ++j)
                 filtered[size_t(j)] = c.filter.next(data[j]);
             c.decoder->push(filtered.data(), count);
+            for (float sample : filtered) c.meter.add(sample);
+            showSpeed(c, c.meter.wpm());
         }
     }
 };

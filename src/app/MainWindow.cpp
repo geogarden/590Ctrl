@@ -629,8 +629,10 @@ MainWindow::MainWindow(QWidget *parent)
         m_rxMono.resize(size_t(frames.size() / RadioAudio::kChannels));
         for (size_t i = 0; i < m_rxMono.size(); ++i)
             m_rxMono[i] = 0.5f * (frames[qsizetype(2 * i)] + frames[qsizetype(2 * i + 1)]);
-        if (m_deepCwDecoder)
+        if (m_deepCwDecoder) {
             m_deepCwDecoder->push(m_rxMono.data(), qsizetype(m_rxMono.size()));
+            m_multiCw->measureSingle(m_rxMono.data(), qsizetype(m_rxMono.size()), cwPitchHz(m_pitchSlider->value()));
+        }
         if (m_multiCw->active())
             m_multiCw->push(m_rxMono.data(), qsizetype(m_rxMono.size()), cwPitchHz(m_pitchSlider->value()));
         m_cwSpectrum->addSamples(m_rxMono.data(), qsizetype(m_rxMono.size()));
@@ -2158,6 +2160,7 @@ QWidget *MainWindow::createCwPage()
     decoderRow->addWidget(m_decoderButton);
     decoderRow->addWidget(m_wordsButton);
     decoderRow->addWidget(m_cwEngine);
+    decoderRow->addWidget(m_multiCw->singleSpeed);
     decoderRow->addWidget(m_multiButton);
     decoderRow->addWidget(thresholdLabel);
     decoderRow->addWidget(m_decoderSlider, 1);
@@ -2885,6 +2888,7 @@ void MainWindow::refreshDecoder()
         widget->setVisible(!deep);
     m_decoderNote->setVisible(deep);
     m_cwEngine->setVisible(deep);
+    m_multiCw->singleSpeed->setVisible(deep && !m_multiCw->engine() && !m_multiButton->isChecked());
     m_multiButton->setVisible(deep && !m_multiCw->engine());
     m_rxPages->setCurrentIndex(deep && (m_multiButton->isChecked() || m_multiCw->engine() != 0) ? 1 : 0);
     m_decoderSlider->setEnabled(on);
@@ -2928,6 +2932,7 @@ void MainWindow::updateDeepCw()
             return;
         }
         m_deepCwReady = false;
+        m_multiCw->resetSingle();
         m_deepCwDecoder = std::make_unique<DeepCwDecoder>();
         connect(m_deepCwDecoder.get(), &DeepCwDecoder::ready, this, [this] {
             m_deepCwReady = true;
@@ -3014,6 +3019,7 @@ void MainWindow::stopDeepCw()
     if (!m_deepCwDecoder)
         return;
     m_radioAudio.drop(this);
+    m_multiCw->resetSingle();
     // Not deleted here: this may run from one of its own signals.
     m_deepCwDecoder->disconnect(this);
     m_deepCwDecoder.release()->deleteLater();
