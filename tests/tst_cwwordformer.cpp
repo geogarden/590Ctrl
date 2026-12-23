@@ -1,6 +1,7 @@
 #include "CwWordFormer.h"
 
 #include <QTest>
+#include <QRegularExpression>
 
 using namespace ts590;
 
@@ -9,11 +10,21 @@ class TestCwWordFormer : public QObject
     Q_OBJECT
 
 private slots:
+    void specialCalls()
+    {
+        const QRegularExpression call(QRegularExpression::anchoredPattern(cwCallPattern()),
+                                      QRegularExpression::CaseInsensitiveOption);
+        QVERIFY(call.match(QStringLiteral("LZ26YOTA")).hasMatch());
+        QVERIFY(call.match(QStringLiteral("lz26yota/p")).hasMatch());
+        QVERIFY(!call.match(QStringLiteral("JO93MA")).hasMatch());
+    }
+
     void forms_data()
     {
         QTest::addColumn<QString>("text");
         QTest::addColumn<QString>("expected");
 
+        QTest::newRow("special call") << "CQ DE LZ26YOTA LZ26YOTA " << "CQ DE LZ26YOTA LZ26YOTA ";
         QTest::newRow("empty") << "" << "";
         QTest::newRow("already spaced") << "CQ CQ DE K1XM K " << "CQ CQ DE K1XM K ";
         // The call has been seen on its own, which settles where it starts.

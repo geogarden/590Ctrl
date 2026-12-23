@@ -70,8 +70,7 @@ bool matches(const QRegularExpression &expression, const QString &text)
 
 bool isCallsign(const QString &text)
 {
-    static const QRegularExpression expression(QRegularExpression::anchoredPattern(QStringLiteral(
-        "(?:[A-Z0-9]{1,4}/)?(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,4}(?:/[A-Z0-9]{1,4})?")));
+    static const QRegularExpression expression(QRegularExpression::anchoredPattern(cwCallPattern()));
     return matches(expression, text);
 }
 

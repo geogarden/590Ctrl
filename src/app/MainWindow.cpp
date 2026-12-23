@@ -164,8 +164,8 @@ private:
     static const QRegularExpression &calls()
     {
         // Same prefix and suffix forms as CwWordFormer, bounded by whole tokens.
-        static const QRegularExpression pattern(QStringLiteral(
-            "(?<![A-Z0-9/])(?:[A-Z0-9]{1,4}/)?(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,4}(?:/[A-Z0-9]{1,4})?(?![A-Z0-9/])"),
+        static const QRegularExpression pattern(
+            QStringLiteral("(?<![A-Z0-9/])") + ts590::cwCallPattern() + QStringLiteral("(?![A-Z0-9/])"),
             QRegularExpression::CaseInsensitiveOption);
         return pattern;
     }

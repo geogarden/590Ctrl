@@ -4,6 +4,13 @@
 
 namespace ts590 {
 
+// Shared by word formation and the clickable RX displays. Require a longer
+// suffix for multi-digit special calls to avoid six-character grid locators.
+inline QString cwCallPattern()
+{
+    return QStringLiteral("(?:[A-Z0-9]{1,4}/)?(?:(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,4}|[A-Z]{2}[0-9]{2,4}[A-Z]{3,4})(?:/[A-Z0-9]{1,4})?");
+}
+
 // Puts back word spaces a CW decoder missed: "CQSSK1XMK1XM" becomes
 // "CQ SS K1XM K1XM", "73AE0QDE" becomes "73 AE0Q DE". A run of characters is
 // split only when every piece is something known: a word from cw-words.txt,
