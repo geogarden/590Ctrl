@@ -40,6 +40,7 @@
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QListWidget>
 #include <QLineEdit>
 #include <QInputDialog>
 #include <QMenuBar>
@@ -139,6 +140,17 @@ protected:
     }
 
 public:
+    static void collectCalls(const QString &text, QStringList &out)
+    {
+        auto matches = calls().globalMatch(text);
+        while (matches.hasNext()) {
+            const QString call = matches.next().captured().toUpper();
+            out.removeAll(call);
+            out.prepend(call);
+            if (out.size() > 50) out.removeLast();
+        }
+    }
+
     static QString lastCall(const QString &text)
     {
         QString call;
@@ -493,7 +505,7 @@ MainWindow::MainWindow(QWidget *parent)
             const QString source = multi ? m_multiCw->rxSource(i) : QStringLiteral("CW");
             const QString rate = multi ? m_multiCw->rxSpeedText(i)
                                        : (m_deepCwDecoder ? m_multiCw->singleSpeed->text() : QStringLiteral("— WPM"));
-            speed->setText(multi && (m_multiCw->engine() == 0 || m_multiCw->engine() == 3)
+            speed->setText(multi && m_multiCw->engine() == 0
                                ? source + QStringLiteral("   ") + rate : rate);
             rx->setPlaceholderText(active ? tr("Oczekiwanie na CW…") : tr("Włącz dekoder w zakładce CW"));
             auto *input = multi ? m_multiCw->rxView(i) : m_decoderText;
@@ -2177,8 +2189,9 @@ QWidget *MainWindow::createCwPage()
     m_multiCw->failed = [this](const QString &error) { failDeepCw(error); };
     m_multiCw->setWords(m_wordsButton->isChecked());
     m_cwEngine = new QComboBox;
-    m_cwEngine->addItems({tr("DeepCW"), tr("DeepCW Narrow"), tr("CWformer Field v5"), tr("Porównanie")});
-    m_cwEngine->setCurrentIndex(qBound(0, settings.value("cw/engine", 0).toInt(), 3));
+    m_cwEngine->addItems({tr("DeepCW"), tr("DeepCW Narrow"), tr("CWformer Field v5")});
+    const int savedEngine = settings.value("cw/engine", 0).toInt();
+    m_cwEngine->setCurrentIndex(savedEngine >= 0 && savedEngine < m_cwEngine->count() ? savedEngine : 0);
     m_multiCw->setEngine(m_cwEngine->currentIndex());
     connect(m_cwEngine, &QComboBox::currentIndexChanged, this, [this](int index) {
         stopDeepCw();
@@ -2236,7 +2249,54 @@ QWidget *MainWindow::createCwPage()
     m_rxPages = new QStackedWidget;
     m_rxPages->addWidget(m_decoderText);
     m_rxPages->addWidget(m_multiCw);
-    split->addWidget(m_rxPages);
+    auto *rxPane = new QWidget;
+    auto *rxRow = new QHBoxLayout(rxPane);
+    rxRow->setContentsMargins(0, 0, 0, 0);
+    auto *stations = new QListWidget;
+    QFont stationFont = decoderFont;
+    stationFont.setBold(true);
+    stations->setFont(stationFont);
+    stations->setFixedWidth(stations->fontMetrics().horizontalAdvance(QStringLiteral("WW0WWW/WWW")) + 28);
+    stations->setMinimumHeight(34);
+    stations->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    stations->setTextElideMode(Qt::ElideMiddle);
+    stations->setStyleSheet(QStringLiteral(
+        "QListWidget {background:#11151C; border:1px solid #303641; border-radius:7px; color:%1;}"
+        "QListWidget::item {padding:4px; color:%1;}"
+        "QListWidget::item:hover {background:#20252E;}"
+        "QListWidget::item:selected {background:#374354; color:%1;}")
+        .arg(QColor::fromRgb(cwPalette::pitch).name()));
+    stations->setToolTip(tr("Odebrane znaki CW. Kliknij znak, aby wstawić go do makr i QRZ Look Up."));
+    stations->setAccessibleName(tr("Odebrane znaki CW"));
+    rxRow->addWidget(stations);
+    rxRow->addWidget(m_rxPages, 1);
+    split->addWidget(rxPane);
+    connect(stations, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (m_pickCwCall) m_pickCwCall(item->text());
+    });
+    auto refreshStations = [this, stations] {
+        QStringList found;
+        if (m_rxPages->currentIndex() == 0) {
+            CwCallPicker::collectCalls(m_decoderText->toPlainText(), found);
+        } else {
+            for (int i = 0; i < 3; ++i)
+                if (m_multiCw->showsChannel(i))
+                    CwCallPicker::collectCalls(m_multiCw->decodedText(i), found);
+        }
+        if (stations->property("calls").toStringList() == found) return;
+        stations->setProperty("calls", found);
+        const QString selected = stations->currentItem() ? stations->currentItem()->text() : QString();
+        stations->clear();
+        for (const QString &call : found) {
+            auto *item = new QListWidgetItem(call, stations);
+            item->setToolTip(call);
+            if (call == selected) stations->setCurrentItem(item);
+        }
+    };
+    connect(m_rxPages, &QStackedWidget::currentChanged, stations, refreshStations);
+    connect(m_decoderText, &QPlainTextEdit::textChanged, stations, refreshStations);
+    for (int i = 0; i < 3; ++i)
+        connect(m_multiCw->rxView(i), &QPlainTextEdit::textChanged, stations, refreshStations);
     auto *txPane = new QWidget;
     auto *txLayout = new QVBoxLayout(txPane);
     txLayout->setContentsMargins(0, 0, 0, 0);

@@ -176,9 +176,7 @@ public:
 class MultiCwPanel final : public QWidget {
     struct Channel {
         CwRxSpeed meter;
-        QString prefix;
-        int last = -1;
-        QLabel *label = nullptr;
+        int last = 0;
         QSpinBox *tone = nullptr;
         QPlainTextEdit *view = nullptr;
         QString raw;
@@ -213,11 +211,7 @@ class MultiCwPanel final : public QWidget {
     static QString speedText(int wpm) {
         return wpm ? tr("≈%1 WPM").arg(wpm) : tr("— WPM");
     }
-    void showSpeed(Channel &c, int wpm) {
-        if (c.last == wpm) return;
-        c.last = wpm;
-        c.label->setText(c.prefix + speedText(wpm));
-    }
+    static void showSpeed(Channel &c, int wpm) { c.last = wpm; }
     void stopField() {
         if (!field) return;
         auto *proc = field;
@@ -316,9 +310,6 @@ public:
             c.view->setFont(font);
             c.view->setMinimumHeight(34);
             c.view->setPlaceholderText(tr("RX %1").arg(i + 1));
-            c.label = new QLabel;
-            c.label->hide();
-            row->addWidget(c.label);
             row->addWidget(c.tone);
             row->addWidget(c.view, 1);
             layout->addLayout(row, 1);
@@ -350,27 +341,24 @@ public:
 
     QPlainTextEdit *rxView(int i) const { return channels[i].view; }
     QString rxSpeedText(int i) const { return speedText(channels[i].last); }
-    QString rxSource(int i) const {
-        return mode ? channels[i].prefix.section(QStringLiteral(" · "), 0, 0)
-                    : channels[i].tone->text();
+    QString decodedText(int i) const {
+        return words ? formCwWords(channels[i].raw) : channels[i].raw;
     }
-    bool showsChannel(int i) const { return !mode || mode == 3 || mode == i; }
+    QString rxSource(int i) const {
+        return channels[i].tone->text();
+    }
+    bool showsChannel(int i) const { return !mode || mode == i; }
     int engine() const { return mode; }
     void setEngine(int index) {
         mode = index;
         rxSpeed = {};
         clearText();
-        const QStringList names{tr("DeepCW"), tr("Narrow"), tr("CWformer")};
         for (int i = 0; i < 3; ++i) {
             auto &c = channels[i];
-            c.prefix = mode ? names[i] + QStringLiteral(" · ") : QString();
-            c.last = -1;
             showSpeed(c, 0);
-            c.label->setToolTip(tr("Tempo odbioru z długości kropek i kresek"));
-            c.label->setVisible(showsChannel(i));
             c.tone->setVisible(!mode);
             c.view->setVisible(showsChannel(i));
-            static_cast<QVBoxLayout *>(layout())->setStretch(i, (!mode || mode == 3 || mode == i) ? 1 : 0);
+            static_cast<QVBoxLayout *>(layout())->setStretch(i, (!mode || mode == i) ? 1 : 0);
         }
     }
 
@@ -384,9 +372,8 @@ public:
         }
         rxSpeed = {};
         tracker.reset(0);
-        if (mode == 3) launch(0);
-        if (mode != 2) launch(1);
-        if (mode != 1) startField();
+        if (mode == 1) launch(1);
+        else startField();
     }
     void stop() {
         running = false;
