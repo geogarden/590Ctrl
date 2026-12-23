@@ -536,25 +536,6 @@ MainWindow::MainWindow(QWidget *parent)
     m_tabsAction = viewMenu->addAction(tr("Show Tabs"), this, [this](bool on) { setTabsVisible(on); });
     m_tabsAction->setCheckable(true);
     m_tabsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
-    viewMenu->addSeparator();
-
-    // Appearance changes are applied live and remembered.
-    QMenu *appearanceMenu = viewMenu->addMenu(tr("Appearance"));
-    auto *appearanceGroup = new QActionGroup(this);
-    for (auto [appearance, label] : {std::pair{Appearance::System, tr("System")},
-                                     std::pair{Appearance::Light, tr("Light")},
-                                     std::pair{Appearance::Dark, tr("Dark")},
-                                     std::pair{Appearance::HomeAssistantDark, tr("Home Assistant Dark")},
-                                     std::pair{Appearance::HomeAssistantLight, tr("Home Assistant Light")}}) {
-        QAction *action = appearanceMenu->addAction(label);
-        action->setCheckable(true);
-        action->setChecked(appearance == currentAppearance());
-        appearanceGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [appearance] {
-            applyAppearance(appearance);
-            saveAppearance(appearance);
-        });
-    }
 
     QMenu *toolsMenu = menuBar()->addMenu(tr("&Tools"));
     m_wavelog = new WavelogBridge(m_radio, [this] {
@@ -1221,7 +1202,7 @@ QWidget *MainWindow::createVfoPanel()
     boxLayout->addLayout(digits, 1);
     boxLayout->addLayout(buttons);
 
-    // TS-590 amber display. Keep the rest of the application on its selected theme.
+    // TS-590 amber display. Keep the rest of the application in Home Assistant Dark.
     vfoBox->setObjectName(QStringLiteral("kenwoodVfo"));
     vfoBox->setStyleSheet(QStringLiteral(R"(
         QFrame#kenwoodVfo { background: #171613; border: 1px solid #62523c; }

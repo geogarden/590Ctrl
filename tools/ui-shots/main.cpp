@@ -1,7 +1,7 @@
 // ui-shots <output folder> [--home-assistant]
 //
 // Renders 590Ctrl's main window to PNG files: both arrangements, each tab,
-// light and dark. It runs on the built-in simulator with settings kept in the
+// Home Assistant Dark. It runs on the built-in simulator with settings kept in the
 // output folder, so it never touches a radio or the real settings. Run it
 // with QT_QPA_PLATFORM=offscreen so no window appears.
 
@@ -52,27 +52,23 @@ int main(int argc, char *argv[])
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, out.absoluteFilePath(QStringLiteral("settings")));
     QDir(out.absoluteFilePath(QStringLiteral("settings"))).removeRecursively();
 
-    applySavedAppearance();
+    applyHomeAssistantDark();
 
     struct Tab { const char *name; int index; };
     const Tab tabs[] = {{"cw", 0}, {"qrz", 1}, {"equalizer", 2}, {"menu", 3}, {"setup", 4}};
 
-    for (const bool dark : {true, false}) {
-        const Appearance appearance = homeAssistant ? (dark ? Appearance::HomeAssistantDark : Appearance::HomeAssistantLight)
-                                                     : (dark ? Appearance::Dark : Appearance::Light);
-        saveAppearance(appearance);
-        applyAppearance(appearance);
+    {
         MainWindow window;
         window.show();
         window.connectSimulator();
         wait(1500);
-        if (dark) {
+        {
             for (const Tab &tab : tabs) {
                 const QSize size = window.tabMinimumSize(tab.index);
                 qInfo("tab %s needs %dx%d", tab.name, size.width(), size.height());
             }
         }
-        const QString scheme = dark ? QStringLiteral("dark") : QStringLiteral("light");
+        const QString scheme = QStringLiteral("dark");
         auto shot = [&](const QString &name) {
             wait(150);
             const QString file = out.absoluteFilePath(QStringLiteral("%1-%2.png").arg(name, scheme));
@@ -85,9 +81,6 @@ int main(int argc, char *argv[])
             window.setArrangement(arrangement);
             window.setTabsVisible(true);
             for (const Tab &tab : tabs) {
-                // The dark set has every tab; the light set one of each arrangement.
-                if (!dark && tab.index != 0)
-                    continue;
                 window.showTab(tab.index);
                 shot(prefix + QLatin1Char('-') + QLatin1String(tab.name));
             }

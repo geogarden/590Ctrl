@@ -16,8 +16,7 @@ int main(int argc, char *argv[])
     QApplication::setApplicationVersion(QStringLiteral(PROJECT_VERSION));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/resources/590Ctrl.png")));
 
-    // The app's look, light or dark as chosen under View > Appearance.
-    applySavedAppearance();
+    applyHomeAssistantDark();
 
     MainWindow window;
     window.showStartupWindow();

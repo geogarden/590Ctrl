@@ -3,15 +3,12 @@
 #include <QApplication>
 #include <QPainter>
 #include <QProxyStyle>
-#include <QSettings>
 #include <QSlider>
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QStyleOptionSlider>
 
 namespace {
-
-const QString kAppearanceKey = QStringLiteral("ui/appearance");
 
 // Sliders in the app's look on every platform: a thin groove filled with the
 // accent color up to a round white knob, and tick dots. (It began as a fix
@@ -157,47 +154,9 @@ struct Theme
     const char *onAccent = "#FFFFFF";
     const char *onRed = "#FFFFFF";
 };
-constexpr Theme kDark{"#0F1115", "#171A21", "#222733", "#2C3240", "#E6E8EB", "#8A93A3",
-                      "#3B82F6", "#0A0C10", "#E5484D", "#2FBF71", "#5B6370", "#4A5262"};
-constexpr Theme kLight{"#EEF0F3", "#FFFFFF", "#E9ECF1", "#D0D5DD", "#1B1F27", "#667085",
-                       "#2563EB", "#FFFFFF", "#D93A3F", "#1E9E5A", "#A0A7B4", "#B4BBC6"};
-
 constexpr Theme kHomeAssistantDark{"#0D1015", "#15191F", "#20252E", "#303641", "#EFF0F4", "#ABB4C3",
                                    "#63738A", "#11151C", "#FA626B", "#53C795", "#818995", "#505968",
                                    "#FFFFFF", "#27090C"};
-constexpr Theme kHomeAssistantLight{"#EAF1F5", "#FFFFFF", "#EDF4F7", "#C9D9E1", "#142A38", "#496474",
-                                    "#006B93", "#F5F9FB", "#BB263D", "#127650", "#687D8A", "#A1B8C6"};
-
-// The choice under View > Appearance; System follows the operating system.
-Appearance g_appearance = Appearance::System;
-
-bool homeAssistantAppearance()
-{
-    return g_appearance == Appearance::HomeAssistantDark || g_appearance == Appearance::HomeAssistantLight;
-}
-
-Qt::ColorScheme colorSchemeFor(Appearance appearance)
-{
-    switch (appearance) {
-    case Appearance::Light:
-    case Appearance::HomeAssistantLight:
-        return Qt::ColorScheme::Light;
-    case Appearance::Dark:
-    case Appearance::HomeAssistantDark:
-        return Qt::ColorScheme::Dark;
-    case Appearance::System:
-        return Qt::ColorScheme::Unknown;
-    }
-    return Qt::ColorScheme::Unknown;
-}
-
-bool darkScheme()
-{
-    const auto scheme = colorSchemeFor(g_appearance);
-    return (scheme == Qt::ColorScheme::Unknown ? QGuiApplication::styleHints()->colorScheme() : scheme)
-           == Qt::ColorScheme::Dark;
-}
-
 QPalette themePalette(const Theme &t)
 {
     QPalette p;
@@ -282,8 +241,7 @@ QTabBar::tab { background: transparent; color: @dim; padding: 5px 12px; border: 
 QTabBar::tab:selected { color: @text; border-bottom: 2px solid @accent; }
 QTabBar::tab:hover { color: @text; }
 )");
-    if (homeAssistantAppearance()) {
-        sheet += QStringLiteral(R"(
+    sheet += QStringLiteral(R"(
 QFrame[panel="true"], QFrame[panel="vfo"] { border-radius: 14px; }
 QLabel[heading="true"] { color: @accent; font-size: 11px; }
 QLabel[chip="true"] { color: @text; border-radius: 12px; }
@@ -298,9 +256,7 @@ QTabBar::tab { padding: 6px 12px; border-top-left-radius: 8px; border-top-right-
 QTabBar::tab:selected { background: @control; color: @accent; font-weight: bold; }
 QTabBar::tab:hover:!selected { background: @control; }
 )");
-    }
-    if (g_appearance == Appearance::HomeAssistantDark) {
-        sheet += QStringLiteral(R"(
+    sheet += QStringLiteral(R"(
 QFrame[panel="true"] {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0.35,
         stop:0 #262120, stop:0.40 #1A1B21, stop:1 #12171F);
@@ -318,7 +274,6 @@ QTabBar::tab:selected { background: #262D39; color: @text; border-bottom: 2px so
 QLineEdit:focus, QPlainTextEdit:focus { border-color: #956B48; }
 QMenu::item:selected, QMenuBar::item:selected { background: #374354; color: @text; }
 )");
-    }
     const std::pair<const char *, const char *> colors[] = {
         {"@window", t.window}, {"@panel", t.panel}, {"@control", t.control}, {"@line", t.line},
         {"@text", t.text},     {"@dim", t.dim},     {"@accent", t.accent},   {"@base", t.base},
@@ -330,50 +285,17 @@ QMenu::item:selected, QMenuBar::item:selected { background: #374354; color: @tex
 
 void applyTheme()
 {
-    const bool dark = darkScheme();
-    const Theme &theme = homeAssistantAppearance() ? (dark ? kHomeAssistantDark : kHomeAssistantLight)
-                                                  : (dark ? kDark : kLight);
-    QApplication::setPalette(themePalette(theme));
-    qApp->setStyleSheet(themeSheet(theme));
+    QApplication::setPalette(themePalette(kHomeAssistantDark));
+    qApp->setStyleSheet(themeSheet(kHomeAssistantDark));
 }
 
 }   // namespace
 
-Appearance currentAppearance()
+void applyHomeAssistantDark()
 {
-    const int saved = QSettings().value(kAppearanceKey, int(Appearance::System)).toInt();
-    return saved >= int(Appearance::System) && saved <= int(Appearance::HomeAssistantLight)
-               ? Appearance(saved) : Appearance::System;
-}
-
-void applyAppearance(Appearance appearance)
-{
-    g_appearance = appearance;
-    // Also tell the platform, for the title bar and native dialogs; Unknown
-    // hands the choice back to the operating system.
-    QGuiApplication::styleHints()->setColorScheme(colorSchemeFor(appearance));
-    applyTheme();
-}
-
-void applySavedAppearance()
-{
-    // Fusion on every platform, so the flat look is the same everywhere.
     if (QStyle *fusion = QStyleFactory::create(QStringLiteral("Fusion")))
         QApplication::setStyle(new SliderStyle(fusion));
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
     QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, qApp, [] { applyTheme(); });
-    applyAppearance(currentAppearance());
-}
-
-bool darkAppearance()
-{
-    return darkScheme();
-}
-
-void saveAppearance(Appearance appearance)
-{
-    QSettings settings;
-    if (appearance == Appearance::System)
-        settings.remove(kAppearanceKey);
-    else
-        settings.setValue(kAppearanceKey, int(appearance));
+    applyTheme();
 }

@@ -77,10 +77,6 @@ Tabs beside the controls:
 
 ![590Ctrl with the tabs beside the operating controls](docs/side-0.17.png)
 
-Tabs hidden, in the light appearance:
-
-![590Ctrl with the tabs hidden](docs/compact-0.16.png)
-
 **Tuning and modes**
 - VFO A and B displays: scroll over any digit to tune it (one step per wheel
   click), or double-click to type a frequency
@@ -205,7 +201,7 @@ Tabs hidden, in the light appearance:
 - Auto-detects the radio's USB serial port
 - Built-in simulator for trying the app without a radio
 - CAT monitor (**View → CAT Monitor**) showing raw radio traffic
-- **View → Appearance** (System, Light, Dark)
+- **Home Assistant Dark** is always enabled.
 - **Help → 590Ctrl Help** (F1, or ⌘? on macOS): a guide to every control
 - Update check: at start the app asks GitHub for the latest release, and a note
   in the top line links to a newer one (✕ hides it until the next
