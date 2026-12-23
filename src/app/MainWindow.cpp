@@ -2094,39 +2094,67 @@ QWidget *MainWindow::createCwPage()
     right->addWidget(m_decoderGroup, 1);
     right->addLayout(entryRow);
 
-    auto *macroRow = new QHBoxLayout;
-    macroRow->setSpacing(6);
-    auto addMacro = [this, macroRow](const QString &label, const QString &key,
-                                     const QString &fallback) {
-        auto *button = new QPushButton(label);
+    auto addMacro = [this](QHBoxLayout *row, const QString &label, const QString &key,
+                           const QString &fallback) {
+        const QString nameKey = QStringLiteral("cw/macroNames/") + key.section(QLatin1Char('/'), -1);
+        auto *button = new QPushButton(QSettings().value(nameKey, label).toString());
         button->setContextMenuPolicy(Qt::CustomContextMenu);
-        button->setToolTip(tr("Kliknij, aby wstawić tekst. Prawy przycisk myszy edytuje makro."));
+        button->setToolTip(tr("Kliknij, aby wstawić tekst. Prawy przycisk myszy zmienia nazwę i treść."));
         auto readMacro = [key, fallback] {
             return QSettings().value(key, fallback).toString();
         };
-        connect(button, &QPushButton::clicked, this, [this, readMacro] {
-            m_cwEdit->setText(readMacro());
+        auto editMacro = [this, button, label, nameKey, key, readMacro] {
+            QDialog dialog(this);
+            dialog.setWindowTitle(tr("Makro CW – %1").arg(button->text()));
+            auto *form = new QFormLayout(&dialog);
+            auto *name = new QLineEdit(button->text(), &dialog);
+            name->setMaxLength(16);
+            name->setPlaceholderText(label);
+            auto *text = new QLineEdit(readMacro(), &dialog);
+            text->setMinimumWidth(340);
+            form->addRow(tr("Nazwa przycisku"), name);
+            form->addRow(tr("Treść makra"), text);
+            form->addRow(new QLabel(tr("[CALL] oznacza znak korespondenta. Pusta treść wyłącza makro."), &dialog));
+            auto *actions = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+            connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            form->addRow(actions);
+            if (dialog.exec() != QDialog::Accepted)
+                return;
+            const QString title = name->text().trimmed();
+            button->setText(title.isEmpty() ? label : title);
+            QSettings settings;
+            settings.setValue(nameKey, button->text());
+            settings.setValue(key, text->text().trimmed());
+        };
+        connect(button, &QWidget::customContextMenuRequested, this, editMacro);
+        connect(button, &QPushButton::clicked, this, [this, readMacro, editMacro] {
+            const QString message = readMacro();
+            if (message.isEmpty()) {
+                editMacro();
+                return;
+            }
+            m_cwEdit->setText(message);
             m_cwEdit->setFocus();
-            const auto token = m_cwEdit->text().indexOf(QStringLiteral("[CALL]"), 0, Qt::CaseInsensitive);
+            const auto token = message.indexOf(QStringLiteral("[CALL]"), 0, Qt::CaseInsensitive);
             if (token >= 0)
                 m_cwEdit->setSelection(token, 6);
         });
-        connect(button, &QWidget::customContextMenuRequested, this, [this, label, key, readMacro] {
-            bool ok = false;
-            const QString text = QInputDialog::getText(
-                this, tr("Makro CW – %1").arg(label),
-                tr("Treść makra ([CALL] oznacza znak korespondenta)"),
-                QLineEdit::Normal, readMacro(), &ok).trimmed();
-            if (ok && !text.isEmpty())
-                QSettings().setValue(key, text);
-        });
-        macroRow->addWidget(button, 1);
+        row->addWidget(button, 1);
     };
-    addMacro(tr("CQ"), QStringLiteral("cw/macros/cq"), QStringLiteral("CQ CQ CQ DE SQ2TMC SQ2TMC K"));
-    addMacro(tr("ODPOWIEDŹ"), QStringLiteral("cw/macros/reply"), QStringLiteral("[CALL] DE SQ2TMC K"));
-    addMacro(tr("MÓJ ZNAK"), QStringLiteral("cw/macros/call"), QStringLiteral("SQ2TMC"));
-    addMacro(tr("RAPORT"), QStringLiteral("cw/macros/report"), QStringLiteral("UR RST 599 599 K"));
+    auto *macroRow = new QHBoxLayout;
+    macroRow->setSpacing(6);
+    addMacro(macroRow, tr("CQ"), QStringLiteral("cw/macros/cq"), QStringLiteral("CQ CQ CQ DE SQ2TMC SQ2TMC K"));
+    addMacro(macroRow, tr("ODPOWIEDŹ"), QStringLiteral("cw/macros/reply"), QStringLiteral("[CALL] DE SQ2TMC K"));
+    addMacro(macroRow, tr("MÓJ ZNAK"), QStringLiteral("cw/macros/call"), QStringLiteral("SQ2TMC"));
+    addMacro(macroRow, tr("RAPORT"), QStringLiteral("cw/macros/report"), QStringLiteral("UR RST 599 599 K"));
     right->addLayout(macroRow);
+    auto *extraRow = new QHBoxLayout;
+    extraRow->setSpacing(6);
+    addMacro(extraRow, tr("73"), QStringLiteral("cw/macros/closing"), QStringLiteral("[CALL] DE SQ2TMC TNX FER QSO 73 SK"));
+    addMacro(extraRow, tr("M6"), QStringLiteral("cw/macros/extra1"), QString());
+    addMacro(extraRow, tr("M7"), QStringLiteral("cw/macros/extra2"), QString());
+    right->addLayout(extraRow);
     right->addWidget(m_cwQueueLabel);
     right->addStretch(0);   // takes the space when the TS-590S hides the decoder
 
