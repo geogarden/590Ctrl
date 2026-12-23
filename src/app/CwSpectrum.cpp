@@ -1,4 +1,6 @@
 #include "CwSpectrum.h"
+#include "CwPalette.h"
+#include <QLinearGradient>
 
 #include <QPainter>
 #include <QPolygonF>
@@ -10,7 +12,7 @@
 namespace {
 
 constexpr double kStepHz = 5;
-constexpr float kFallDb = 5.f;        // a frame, 25 frames a second
+constexpr float kFallDb = 2.5f;      // dB per frame for the upper trace only (25 fps)
 constexpr float kMinSpanDb = 36;       // noise stays low in the display until a signal stands this far above it
 constexpr float kBelowFloorDb = 4;
 constexpr float kHeadroomDb = 3;
@@ -21,16 +23,7 @@ constexpr int kTickStepHz = 100;
 QRgb signalColor(float db)
 {
     // Relative to the local noise floor, so strong stations do not wash out weak traces.
-    static constexpr int stops[][3] = {
-        {0, 0, 0}, {16, 0, 2}, {52, 1, 5}, {99, 3, 13},
-        {160, 9, 29}, {167, 40, 100}, {108, 108, 244}, {199, 205, 255}, {255, 255, 255}
-    };
-    const float t = std::clamp((db + 6.f) / 5.f, 0.f, 8.f);
-    const int i = std::min(int(t), 7);
-    auto channel = [&](int n) {
-        return int(stops[i][n] + (stops[i + 1][n] - stops[i][n]) * (t - i));
-    };
-    return qRgb(channel(0), channel(1), channel(2));
+    return cwPalette::color((db + 6.0) / 40.0);
 }
 
 
@@ -40,7 +33,7 @@ CwSpectrum::CwSpectrum(QWidget *parent)
     : QWidget(parent), m_spectrum(kLowHz, kHighHz, kStepHz), m_trace(size_t(m_spectrum.bins()), 0.f)
 {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    setToolTip(tr("The audio being received, %1 to %2 Hz. The red line is the CW pitch: tune until the signal's "
+    setToolTip(tr("The audio being received, %1 to %2 Hz. The amber line is the CW pitch: tune until the signal's "
                   "peak sits on it.")
                    .arg(kLowHz)
                    .arg(kHighHz));
@@ -72,7 +65,7 @@ void CwSpectrum::start()
         m_scaled = false;
         m_spectrum.reset();
         m_waterfall = QImage(m_spectrum.bins(), 200, QImage::Format_RGB32);
-        m_waterfall.fill(qRgb(0, 0, 0));
+        m_waterfall.fill(cwPalette::ramp[0]);
     }
     update();
 }
@@ -137,7 +130,6 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const QPalette pal = palette();
     const QColor line = pal.color(QPalette::Dark);
     const QColor dim = pal.color(QPalette::PlaceholderText);
-    const QColor accent(187, 190, 245);
 
     // The same box as the decoded text beside it.
     const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
@@ -162,7 +154,7 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const qreal divider = std::round(plot.top() + plot.height() * 0.30);
     const QRectF scope(plot.left(), plot.top(), plot.width(), divider - plot.top());
     const QRectF waterfall(plot.left(), divider, plot.width(), plot.bottom() - divider);
-    p.fillRect(plot, Qt::black);
+    p.fillRect(plot, QColor::fromRgb(cwPalette::ramp[0]));
     if (m_running && m_scaled && !m_waterfall.isNull()) {
         p.save();
         p.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -179,13 +171,13 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::Antialiasing, false);
     // Only the spectrum has a grid. Leave the waterfall pixels untouched.
     p.setClipRect(scope);
-    p.setPen(QPen(QColor(185, 185, 190, 118), 1, Qt::SolidLine));
+    p.setPen(QPen(QColor(160, 205, 255, 54), 1, Qt::SolidLine));
     const int divisions = std::clamp(int(scope.height() / 15), 3, 10);
     for (int i = 0; i < divisions; ++i) {
         const qreal y = scope.top() + scope.height() * i / divisions;
         p.drawLine(QPointF(scope.left(), y), QPointF(scope.right(), y));
     }
-    p.setPen(QPen(QColor(175, 175, 180, 62), 1));
+    p.setPen(QPen(QColor(155, 205, 240, 38), 1));
     for (int hz = kLabelStepHz; hz < kHighHz; hz += kLabelStepHz)
         p.drawLine(QPointF(xAt(hz), scope.top()), QPointF(xAt(hz), scope.bottom()));
     p.restore();
@@ -221,13 +213,18 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         p.save();
         p.setClipRect(scope);
         p.setRenderHint(QPainter::Antialiasing, false);
+        QLinearGradient spectrum(0, divider, 0, scope.top());
+        // Start above the background shade to keep low-level bins visible.
+        for (int i = 0; i <= 5; ++i)
+            spectrum.setColorAt(i / 5.0, QColor::fromRgb(cwPalette::ramp[i + 2]));
+        const QBrush bars(spectrum);
         for (int b = 0; b < m_spectrum.bins(); ++b) {
             const double level = std::clamp((m_trace[size_t(b)] - bottomDb) / spanDb, 0.f, 1.f);
             const double hz = m_spectrum.frequency(b);
             const double left = xAt(hz - kStepHz / 2);
             const double right = xAt(hz + kStepHz / 2);
             const double h = level * scope.height();
-            p.fillRect(QRectF(left, divider - h, std::max(1.0, right - left), h), accent);
+            p.fillRect(QRectF(left, divider - h, std::max(1.0, right - left), h), bars);
         }
         p.restore();
     }
@@ -240,14 +237,14 @@ void CwSpectrum::paintEvent(QPaintEvent *)
 
     // The marker ends at the divider to keep the waterfall unobstructed.
     if (!note && m_pitchHz >= kLowHz && m_pitchHz <= kHighHz) {
-        const QColor red(248, 8, 8);
+        const QColor marker = QColor::fromRgb(cwPalette::pitch);
         const double x = xAt(m_pitchHz);
         const double w = std::clamp(scope.width() * 0.023, 5.0, 12.0);
         const double h = std::min(w * 1.9, scope.height() * 0.2);
-        p.setPen(QPen(red, 1.5));
+        p.setPen(QPen(marker, 1.5));
         p.drawLine(QPointF(x, scope.top()), QPointF(x, divider));
         p.setPen(Qt::NoPen);
-        p.setBrush(red);
+        p.setBrush(marker);
         p.drawPolygon(QPolygonF({QPointF(x - w, scope.top()), QPointF(x + w, scope.top()),
                                  QPointF(x, scope.top() + h)}));
     }
@@ -255,6 +252,6 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     // Draw last, outside the spectrum clip, so both edges stay visible.
     if (!note) {
         p.setRenderHint(QPainter::Antialiasing, false);
-        p.fillRect(QRectF(plot.left(), divider - 1, plot.width(), 2), QColor(198, 198, 201));
+        p.fillRect(QRectF(plot.left(), divider - 1, plot.width(), 2), QColor(109, 172, 208));
     }
 }
