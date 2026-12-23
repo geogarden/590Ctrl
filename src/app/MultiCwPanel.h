@@ -348,6 +348,13 @@ public:
         singleSpeed->setText(speedText(rxSpeed.wpm()));
     }
 
+    QPlainTextEdit *rxView(int i) const { return channels[i].view; }
+    QString rxSpeedText(int i) const { return speedText(channels[i].last); }
+    QString rxSource(int i) const {
+        return mode ? channels[i].prefix.section(QStringLiteral(" · "), 0, 0)
+                    : channels[i].tone->text();
+    }
+    bool showsChannel(int i) const { return !mode || mode == 3 || mode == i; }
     int engine() const { return mode; }
     void setEngine(int index) {
         mode = index;
@@ -360,9 +367,9 @@ public:
             c.last = -1;
             showSpeed(c, 0);
             c.label->setToolTip(tr("Tempo odbioru z długości kropek i kresek"));
-            c.label->setVisible(!mode || mode == 3 || mode == i);
+            c.label->setVisible(showsChannel(i));
             c.tone->setVisible(!mode);
-            c.view->setVisible(!mode || mode == 3 || mode == i);
+            c.view->setVisible(showsChannel(i));
             static_cast<QVBoxLayout *>(layout())->setStretch(i, (!mode || mode == 3 || mode == i) ? 1 : 0);
         }
     }

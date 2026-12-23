@@ -138,6 +138,16 @@ protected:
         return QSyntaxHighlighter::eventFilter(watched, event);
     }
 
+public:
+    static QString lastCall(const QString &text)
+    {
+        QString call;
+        auto matches = calls().globalMatch(text);
+        while (matches.hasNext())
+            call = matches.next().captured().toUpper();
+        return call;
+    }
+
 private:
     static const QRegularExpression &calls()
     {
@@ -438,7 +448,65 @@ MainWindow::MainWindow(QWidget *parent)
         if (!m_radio.transmitting() && m_radioAudio.isHeldBy(scope))
             scope->feed(frames);
     });
+    // Mirror decoded text without opening a second audio stream or decoder.
     auto *scopeTimer = new QTimer(scope);
+    auto *rxLines = new QVBoxLayout;
+    rxLines->setSpacing(2);
+    static_cast<QVBoxLayout *>(scope->layout())->insertLayout(2, rxLines);
+    for (int i = 0; i < 3; ++i) {
+        auto *line = new QWidget(scope);
+        auto *row = new QHBoxLayout(line);
+        row->setContentsMargins(4, 0, 4, 0);
+        auto *station = new QPushButton(QStringLiteral("—"));
+        station->setFlat(true);
+        station->setEnabled(false);
+        station->setCursor(Qt::PointingHandCursor);
+        station->setStyleSheet(QStringLiteral("QPushButton {color: %1; font-weight: bold; border: none; background: transparent; padding: 2px;} QPushButton:hover {text-decoration: underline;}")
+                                   .arg(QColor::fromRgb(cwPalette::pitch).name()));
+        station->setMinimumWidth(station->fontMetrics().horizontalAdvance(QStringLiteral("WW0WWW/P")) + 12);
+        connect(station, &QPushButton::clicked, this, [this, station] {
+            if (m_pickCwCall) m_pickCwCall(station->text());
+        });
+        auto *speed = new QLabel;
+        speed->setStyleSheet(QStringLiteral("color: #ABB4C3; font-size: 11px;"));
+        auto *rx = new QPlainTextEdit;
+        rx->setReadOnly(true);
+        rx->setLineWrapMode(QPlainTextEdit::NoWrap);
+        rx->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        rx->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        rx->setFont(m_decoderText->font());
+        rx->setStyleSheet(QStringLiteral("QPlainTextEdit {border: none; padding: 0; background: transparent;}"));
+        rx->setFixedHeight(rx->fontMetrics().height() + 14);
+        new CwCallPicker(rx, m_pickCwCall);
+        row->addWidget(station);
+        row->addWidget(speed);
+        row->addWidget(rx, 1);
+        rxLines->addWidget(line);
+        line->hide();
+        connect(scopeTimer, &QTimer::timeout, line, [this, scope, i, line, station, speed, rx] {
+            if (!scope->wanted() || m_radio.transmitting()) return;
+            const bool multi = m_multiCw->active();
+            const bool show = multi ? m_multiCw->showsChannel(i) : i == 0;
+            line->setVisible(show);
+            if (!show) return;
+            const bool active = multi || m_deepCwDecoder || (!deepCwChosen() && m_radio.morseDecoder());
+            const QString source = multi ? m_multiCw->rxSource(i) : QStringLiteral("CW");
+            const QString rate = multi ? m_multiCw->rxSpeedText(i)
+                                       : (m_deepCwDecoder ? m_multiCw->singleSpeed->text() : QStringLiteral("— WPM"));
+            speed->setText(multi && (m_multiCw->engine() == 0 || m_multiCw->engine() == 3)
+                               ? source + QStringLiteral("   ") + rate : rate);
+            rx->setPlaceholderText(active ? tr("Oczekiwanie na CW…") : tr("Włącz dekoder w zakładce CW"));
+            auto *input = multi ? m_multiCw->rxView(i) : m_decoderText;
+            const QString decoded = active ? input->toPlainText().simplified() : QString();
+            if (decoded == rx->toPlainText() || (rx->underMouse() && (QApplication::mouseButtons() & Qt::LeftButton))) return;
+            const QString call = CwCallPicker::lastCall(decoded);
+            station->setText(call.isEmpty() ? QStringLiteral("—") : call);
+            station->setEnabled(!call.isEmpty());
+            rx->setPlainText(decoded);
+            rx->moveCursor(QTextCursor::End);
+            rx->ensureCursorVisible();
+        });
+    }
     connect(scopeTimer, &QTimer::timeout, scope, [this, scope, retry = 0]() mutable {
         if (!scope->wanted()) {
             if (m_radioAudio.isHeldBy(scope))
@@ -2199,7 +2267,7 @@ QWidget *MainWindow::createCwPage()
     connect(m_cwEdit, &QLineEdit::textEdited, callField, [callField] {
         callField->setProperty("cwTemplate", QString());
     });
-    auto pickCall = [this, callField](const QString &call) {
+    m_pickCwCall = [this, callField](const QString &call) {
         callField->setText(call);
         if (m_qrzCall && m_qrzCall->text() != call) {
             m_qrzCall->setText(call);
@@ -2222,9 +2290,9 @@ QWidget *MainWindow::createCwPage()
             callField->setProperty("cwPreview", m_cwEdit->text());
         }
     };
-    new CwCallPicker(m_decoderText, pickCall);
+    new CwCallPicker(m_decoderText, m_pickCwCall);
     for (auto *view : m_multiCw->findChildren<QPlainTextEdit *>())
-        new CwCallPicker(view, pickCall);
+        new CwCallPicker(view, m_pickCwCall);
     connect(clearButton, &QPushButton::clicked, callField, &QLineEdit::clear);
 
     auto addMacro = [this, callField](QHBoxLayout *row, const QString &label, const QString &key,

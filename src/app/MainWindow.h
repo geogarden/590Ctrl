@@ -13,6 +13,7 @@
 #include <QMainWindow>
 #include <QTimer>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -258,6 +259,7 @@ private:
     QList<QWidget *> m_thresholdWidgets;    // the radio's decoder only
     QSlider *m_decoderSlider = nullptr;
     QLabel *m_decoderNote = nullptr;        // DeepCW's state
+    std::function<void(QString)> m_pickCwCall;
     QPlainTextEdit *m_decoderText = nullptr;
     QString m_decodedRaw;                   // what the decoder printed
     QString m_decodedShown;                 // and what the tab shows: words formed, if WORDS is on
