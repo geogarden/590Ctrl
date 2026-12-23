@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Build the checked-out revision and register one user-local KDE launcher.
+# Build as the desktop user. Only system file installation needs sudo.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 build="$root/build-kde"
 menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+prefix=/usr/local
+exe="$prefix/bin/590ctrl"
+if [[ -d "$exe" ]]; then
+    exe="$prefix/bin/590Ctrl"
+    echo "Zachowuję katalog $prefix/bin/590ctrl. Program trafi do $exe."
+fi
+if [[ -d "$exe" ]]; then echo "Zajęta ścieżka: $exe" >&2; exit 1; fi
+cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DAUTO_FETCH_ONNXRUNTIME=ON
 cmake --build "$build" --parallel 2 --target 590Ctrl
 test -x "$build/590Ctrl"
-# The launcher runs from the build tree, without cmake --install.
-# Stage the matching runtime and model in DeepCwDecoder's search paths.
 ort=$(sed -n 's/^ONNXRUNTIME_DIR:PATH=//p' "$build/CMakeCache.txt")
 ort=${ort:-"$root/third_party/onnxruntime"}
 if [[ -f "$ort/include/onnxruntime_cxx_api.h" ]]; then
@@ -20,22 +25,31 @@ if [[ -f "$ort/include/onnxruntime_cxx_api.h" ]]; then
         echo "Brak biblioteki ONNX Runtime w $ort/lib" >&2
         exit 1
     fi
-    # Rename atomically so an already running decoder can finish using the old inode.
-    staged=$(mktemp "$build/.onnxruntime-XXXXXXXX")
-    trap 'rm -f "$staged"' EXIT
-    install -m 755 "$lib" "$staged"
-    mv -fT "$staged" "$build/libonnxruntime.so"
-    trap - EXIT
-    mkdir -p "$build/DeepCw"
-    for file in model.onnx model.onnx.json; do
-        if [[ ! "$root/resources/deepcw/$file" -ef "$build/DeepCw/$file" ]]; then
-            cp --remove-destination "$root/resources/deepcw/$file" "$build/DeepCw/"
-        fi
-    done
-    echo "DeepCW: $lib → $build/libonnxruntime.so"
 else
-    echo "Uwaga: kompilacja bez DeepCW (brak nagłówków ONNX Runtime)." >&2
+    echo "Brak nagłówków ONNX Runtime w $ort/include. Sprawdź pobieranie w CMake." >&2
+    exit 1
 fi
+data="$prefix/share/590ctrl"
+for file in model.onnx model.onnx.json; do
+    test -s "$root/resources/deepcw/$file" || { echo "Brak $file" >&2; exit 1; }
+done
+# Use a private library directory so other applications keep their own ABI.
+admin=()
+if (( EUID != 0 )); then admin=(sudo); fi
+put() {
+    "${admin[@]}" install -D -T -m "$1" "$2" "$3"
+}
+put 755 "$lib" "$prefix/lib/590ctrl/libonnxruntime.so"
+for file in model.onnx model.onnx.json; do
+    put 644 "$root/resources/deepcw/$file" "$data/DeepCw/$file"
+done
+for file in LICENSE ThirdPartyNotices.txt; do
+    if [[ -f "$ort/$file" ]]; then put 644 "$ort/$file" "$data/onnxruntime/$file"; fi
+done
+put 644 "$root/resources/590Ctrl.png" "$data/590Ctrl.png"
+put 755 "$build/590Ctrl" "$exe"
+echo "590Ctrl: $exe"
+echo "DeepCW: $prefix/lib/590ctrl/libonnxruntime.so"
 mkdir -p "$menu"
 entry="$menu/590ctrl.desktop"
 old="$menu/590ctrl-pasmo.desktop"
@@ -46,8 +60,8 @@ cat > "$tmp" <<DESKTOP
 Type=Application
 Name=590Ctrl
 Comment=Kenwood TS-590S / SG • Sterowanie i podgląd pasma
-Exec="$build/590Ctrl"
-Icon=$root/resources/590Ctrl.png
+Exec="$exe"
+Icon=$data/590Ctrl.png
 Terminal=false
 Categories=Network;HamRadio;
 Keywords=Kenwood;CW;Pasmo;Wodospad;

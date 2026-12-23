@@ -601,8 +601,8 @@ QStringList searchDirs(const QStringList &relative)
 
 QString findModelDir()
 {
-    const QStringList dirs = searchDirs({QStringLiteral("../Resources/DeepCw"), QStringLiteral("DeepCw"),
-                                         QStringLiteral("../share/590ctrl/DeepCw")});
+    const QStringList dirs = searchDirs({QStringLiteral("../Resources/DeepCw"), QStringLiteral("../share/590ctrl/DeepCw"),
+                                         QStringLiteral("DeepCw")});
     for (const QString &dir : dirs) {
         if (QFileInfo::exists(dir + QLatin1Char('/') + kModelFile) && QFileInfo::exists(dir + QLatin1Char('/') + kMetaFile))
             return dir;
@@ -612,8 +612,8 @@ QString findModelDir()
 
 QString findLibrary()
 {
-    const QStringList dirs = searchDirs({QStringLiteral("../Frameworks"), QStringLiteral("."), QStringLiteral("../lib"),
-                                         QStringLiteral("../lib/590ctrl")});
+    const QStringList dirs = searchDirs({QStringLiteral("../Frameworks"), QStringLiteral("../lib/590ctrl"),
+                                         QStringLiteral("."), QStringLiteral("../lib")});
     const QStringList names = {QStringLiteral("libonnxruntime*.dylib"), QStringLiteral("libonnxruntime.so*"),
                                QStringLiteral("onnxruntime.dll")};
     for (const QString &dir : dirs) {
