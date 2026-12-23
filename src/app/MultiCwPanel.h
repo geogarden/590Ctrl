@@ -3,6 +3,12 @@
 #include "CwWordFormer.h"
 #include "DeepCwDecoder.h"
 
+#include <QDir>
+#include <QFileInfo>
+#include <QLabel>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QtEndian>
 #include <QHBoxLayout>
 #include <QPlainTextEdit>
 #include <QSettings>
@@ -38,6 +44,10 @@ public:
         samples = 0;
     }
 
+    void tune(double hz) {
+        inputStep = std::polar(1.0, -hz * 6.283185307179586 / 48000.0);
+    }
+
     float next(float sample) {
         Complex value = double(sample) * inputPhase;
         for (auto &pole : poles) {
@@ -48,16 +58,61 @@ public:
         inputPhase *= inputStep;
         outputPhase *= outputStep;
         if (++samples == 48000) {
-            // Both frequencies are integral Hz. Limit phase drift on long runs.
+            // Keep phase continuous across tuning changes.
             samples = 0;
-            inputPhase = outputPhase = Complex{1};
+            inputPhase /= std::abs(inputPhase);
+            outputPhase = Complex{1};
         }
         return result;
     }
 };
 
+// Search a 100 ms window near the radio pitch. Freeze on silence/noise.
+class CwTracker {
+    CwToneFilter filter;
+    std::array<float, 4800> block{};
+    int used = 0;
+    int center = 0;
+    double hz = 0;
+public:
+    void reset(int pitch) {
+        center = pitch;
+        hz = pitch;
+        used = 0;
+        filter.reset(pitch);
+    }
+    double frequency() const { return hz; }
+    float next(float x, int pitch) {
+        if (pitch != center) reset(pitch);
+        block[used++] = x;
+        if (used == int(block.size())) {
+            used = 0;
+            double energy = 0, best = 0;
+            int peak = center;
+            for (double v : block) energy += v * v;
+            for (int f = center - 35; f <= center + 35; f += 5) {
+                const double coeff = 2 * std::cos(6.283185307179586 * f / 48000);
+                double a = 0, b = 0;
+                for (double v : block) {
+                    const double y = v + coeff * a - b;
+                    b = a;
+                    a = y;
+                }
+                const double power = a*a + b*b - coeff*a*b;
+                if (power > best) { best = power; peak = f; }
+            }
+            if (energy > 1e-10 && best > 12 * energy) {
+                hz += 0.6 * (peak - hz);
+                filter.tune(hz);
+            }
+        }
+        return filter.next(x);
+    }
+};
+
 class MultiCwPanel final : public QWidget {
     struct Channel {
+        QLabel *label = nullptr;
         QSpinBox *tone = nullptr;
         QPlainTextEdit *view = nullptr;
         QString raw;
@@ -67,6 +122,9 @@ class MultiCwPanel final : public QWidget {
     };
     std::array<Channel, 3> channels{};
     std::vector<float> filtered;
+    int mode = 0;
+    CwTracker tracker;
+    QProcess *field = nullptr;
     bool running = false;
     bool words = false;
 
@@ -82,6 +140,49 @@ class MultiCwPanel final : public QWidget {
         c.decoder->disconnect(this);
         c.decoder->deleteLater();
         c.decoder = nullptr;
+    }
+
+    void stopField() {
+        if (!field) return;
+        auto *proc = field;
+        field = nullptr;
+        proc->disconnect(this);
+        if (proc->state() != QProcess::NotRunning) proc->kill();
+        proc->deleteLater();
+    }
+
+    void fieldError(const QString &message) {
+        stopField();
+        channels[2].view->appendPlainText(message);
+        if (!channels[0].decoder && !channels[1].decoder && failed) failed(message);
+    }
+
+    void startField() {
+        const QString root = QDir::homePath() + QStringLiteral("/.local/share/590ctrl/decoders/cwformer");
+        const QString python = root + QStringLiteral("/venv/bin/python");
+        if (!QFileInfo::exists(python) || !QFileInfo::exists(root + QStringLiteral("/cwformer-field-greedy.pt"))) {
+            fieldError(tr("Brak CWformer. Uruchom bash scripts/install-cw-decoders.sh cwformer"));
+            return;
+        }
+        field = new QProcess(this);
+        field->setWorkingDirectory(root);
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("OMP_NUM_THREADS"), QStringLiteral("2"));
+        field->setProcessEnvironment(env);
+        channels[2].view->setPlaceholderText(tr("CWformer · oczekiwanie na CW…"));
+        connect(field, &QProcess::readyReadStandardOutput, this, [this] {
+            auto &ch = channels[2];
+            ch.raw = (ch.raw + QString::fromUtf8(field->readAllStandardOutput())).right(4000);
+            render(ch);
+        });
+        connect(field, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) fieldError(field->errorString());
+        });
+        connect(field, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
+            fieldError(tr("CWformer zakończył pracę. ") + QString::fromUtf8(field->readAllStandardError().right(500)));
+        });
+        field->start(python, {QStringLiteral("-u"), QStringLiteral("-m"), QStringLiteral("neural_decoder.greedy_receiver"),
+                              QStringLiteral("cwformer-field-greedy.pt"), QStringLiteral("--stdin-rate"), QStringLiteral("48000")});
     }
 
     void launch(int i) {
@@ -108,10 +209,10 @@ class MultiCwPanel final : public QWidget {
             if (ch.generation != generation) return;
             retire(ch);
             ch.view->appendPlainText(error);
-            if (!channels[0].decoder && !channels[1].decoder && !channels[2].decoder && failed)
+            if (!channels[0].decoder && !channels[1].decoder && !channels[2].decoder && !field && failed)
                 failed(error);
         }, Qt::QueuedConnection);
-        d->start();
+        d->start(mode != 0 && i == 1);
     }
 
 public:
@@ -137,6 +238,9 @@ public:
             c.view->setFont(font);
             c.view->setMinimumHeight(34);
             c.view->setPlaceholderText(tr("RX %1").arg(i + 1));
+            c.label = new QLabel;
+            c.label->hide();
+            row->addWidget(c.label);
             row->addWidget(c.tone);
             row->addWidget(c.view, 1);
             layout->addLayout(row, 1);
@@ -149,14 +253,37 @@ public:
         }
     }
 
+    int engine() const { return mode; }
+    void setEngine(int index) {
+        mode = index;
+        clearText();
+        const QStringList names{tr("DeepCW"), tr("Narrow"), tr("CWformer")};
+        for (int i = 0; i < 3; ++i) {
+            auto &c = channels[i];
+            c.label->setText(names[i]);
+            c.label->setVisible(mode == 3 || (mode == i && mode != 0));
+            c.tone->setVisible(!mode);
+            c.view->setVisible(!mode || mode == 3 || mode == i);
+            static_cast<QVBoxLayout *>(layout())->setStretch(i, (!mode || mode == 3 || mode == i) ? 1 : 0);
+        }
+    }
+
     bool active() const { return running; }
     void start() {
         if (running) return;
         running = true;
-        for (int i = 0; i < 3; ++i) launch(i);
+        if (!mode) {
+            for (int i = 0; i < 3; ++i) launch(i);
+            return;
+        }
+        tracker.reset(0);
+        if (mode == 3) launch(0);
+        if (mode != 2) launch(1);
+        if (mode != 1) startField();
     }
     void stop() {
         running = false;
+        stopField();
         for (auto &c : channels) {
             retire(c);
             c.view->setPlaceholderText(tr("Odbiór zatrzymany"));
@@ -172,8 +299,25 @@ public:
             c.view->clear();
         }
     }
-    void push(const float *data, qsizetype count) {
+    void push(const float *data, qsizetype count, int pitch) {
         filtered.resize(size_t(count));
+        if (mode) {
+            for (qsizetype j = 0; j < count; ++j)
+                filtered[size_t(j)] = tracker.next(data[j], pitch);
+            for (auto &c : channels)
+                if (c.decoder) c.decoder->push(filtered.data(), count);
+            if (field) {
+                if (field->bytesToWrite() > 12 * 48000 * 2) {
+                    fieldError(tr("CWformer nie nadąża z odbiorem audio."));
+                    return;
+                }
+                QByteArray pcm(count * 2, Qt::Uninitialized);
+                for (qsizetype j = 0; j < count; ++j)
+                    qToLittleEndian<qint16>(qint16(qBound(-1.f, filtered[size_t(j)], 1.f) * 32767), pcm.data() + j*2);
+                if (field->write(pcm) < 0) fieldError(tr("Błąd przesyłania audio CWformer."));
+            }
+            return;
+        }
         for (auto &c : channels) {
             if (!c.decoder) continue;
             for (qsizetype j = 0; j < count; ++j)

@@ -247,6 +247,7 @@ private:
     QPushButton *m_cwStopButton = nullptr;
     QLabel *m_cwQueueLabel = nullptr;
     ts590::MultiCwPanel *m_multiCw = nullptr;
+    QComboBox *m_cwEngine = nullptr;
     QPushButton *m_multiButton = nullptr;
     QStackedWidget *m_rxPages = nullptr;
     QWidget *m_decoderGroup = nullptr;

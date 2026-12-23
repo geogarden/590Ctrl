@@ -815,12 +815,18 @@ DeepCwDecoder::~DeepCwDecoder()
         d->worker.join();
 }
 
-void DeepCwDecoder::start()
+void DeepCwDecoder::start(bool narrow)
 {
+    Q_UNUSED(narrow);
 #ifdef HAVE_ONNXRUNTIME
     if (d->worker.joinable())
         return;
-    const QString dir = findModelDir();
+    const QString dir = narrow ? QDir::homePath() + QStringLiteral("/.local/share/590ctrl/decoders/narrow")
+                               : findModelDir();
+    if (narrow && !QFileInfo::exists(dir + QLatin1Char('/') + kModelFile)) {
+        emit failed(tr("Brak Narrow. Uruchom bash scripts/install-cw-decoders.sh narrow"));
+        return;
+    }
     if (dir.isEmpty()) {
         emit failed(tr("DeepCW's model files are missing from the app."));
         return;

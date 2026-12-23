@@ -35,7 +35,7 @@ public:
 
     // Loads the model and starts decoding. Call once, after connecting the
     // signals: failed() may be sent from inside it.
-    void start();
+    void start(bool narrow = false);
 
     // Receive audio: mono at 48 kHz. From the thread that owns the decoder.
     void push(const float *samples, qsizetype count);

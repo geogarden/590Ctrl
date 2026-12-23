@@ -632,7 +632,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_deepCwDecoder)
             m_deepCwDecoder->push(m_rxMono.data(), qsizetype(m_rxMono.size()));
         if (m_multiCw->active())
-            m_multiCw->push(m_rxMono.data(), qsizetype(m_rxMono.size()));
+            m_multiCw->push(m_rxMono.data(), qsizetype(m_rxMono.size()), cwPitchHz(m_pitchSlider->value()));
         m_cwSpectrum->addSamples(m_rxMono.data(), qsizetype(m_rxMono.size()));
     });
     connect(&m_radioAudio, &RadioAudio::failed, this, [this](const QString &message) {
@@ -2112,6 +2112,18 @@ QWidget *MainWindow::createCwPage()
     m_multiCw = new MultiCwPanel(decoderFont);
     m_multiCw->failed = [this](const QString &error) { failDeepCw(error); };
     m_multiCw->setWords(m_wordsButton->isChecked());
+    m_cwEngine = new QComboBox;
+    m_cwEngine->addItems({tr("DeepCW"), tr("DeepCW Narrow"), tr("CWformer Field v5"), tr("Porównanie")});
+    m_cwEngine->setCurrentIndex(qBound(0, settings.value("cw/engine", 0).toInt(), 3));
+    m_multiCw->setEngine(m_cwEngine->currentIndex());
+    connect(m_cwEngine, &QComboBox::currentIndexChanged, this, [this](int index) {
+        stopDeepCw();
+        m_multiCw->setEngine(index);
+        QSettings().setValue("cw/engine", index);
+        m_deepCwFailed = false;
+        m_deepCwError.clear();
+        refreshDecoder();
+    });
     m_multiButton = new QPushButton(tr("MULTI"));
     m_multiButton->setCheckable(true);
     m_multiButton->setChecked(settings.value("cw/multi", false).toBool());
@@ -2124,7 +2136,7 @@ QWidget *MainWindow::createCwPage()
     });
     auto *clearButton = new QPushButton(tr("Clear RX"));
     connect(clearButton, &QPushButton::clicked, this, [this] {
-        if (m_multiCw->active() || (deepCwChosen() && m_multiButton->isChecked())) {
+        if (m_multiCw->active() || (deepCwChosen() && (m_multiButton->isChecked() || m_multiCw->engine() != 0))) {
             m_multiCw->clearText();
             return;
         }
@@ -2145,6 +2157,7 @@ QWidget *MainWindow::createCwPage()
     decoderRow->addWidget(m_decoderChoice);
     decoderRow->addWidget(m_decoderButton);
     decoderRow->addWidget(m_wordsButton);
+    decoderRow->addWidget(m_cwEngine);
     decoderRow->addWidget(m_multiButton);
     decoderRow->addWidget(thresholdLabel);
     decoderRow->addWidget(m_decoderSlider, 1);
@@ -2871,8 +2884,9 @@ void MainWindow::refreshDecoder()
     for (QWidget *widget : std::as_const(m_thresholdWidgets))
         widget->setVisible(!deep);
     m_decoderNote->setVisible(deep);
-    m_multiButton->setVisible(deep);
-    m_rxPages->setCurrentIndex(deep && m_multiButton->isChecked() ? 1 : 0);
+    m_cwEngine->setVisible(deep);
+    m_multiButton->setVisible(deep && !m_multiCw->engine());
+    m_rxPages->setCurrentIndex(deep && (m_multiButton->isChecked() || m_multiCw->engine() != 0) ? 1 : 0);
     m_decoderSlider->setEnabled(on);
     if (const auto level = m_radio.decoderThreshold(); level && !m_decoderSlider->isSliderDown()) {
         m_applyingRadioState = true;
@@ -2908,7 +2922,7 @@ void MainWindow::updateDeepCw()
         case AudioHold::Held:
             break;
         }
-        if (m_multiButton->isChecked()) {
+        if ((m_multiButton->isChecked() || m_multiCw->engine() != 0)) {
             m_multiCw->start();
             showDeepCwNote();
             return;
@@ -3020,7 +3034,7 @@ void MainWindow::showDeepCwNote()
     if (m_deepCwFailed) {
         note = m_deepCwError;
     } else if (m_multiCw->active()) {
-        note = tr("DeepCW · 3 × RX");
+        note = m_multiCw->engine() ? tr("Auto ±35 Hz") : tr("DeepCW · 3 × RX");
     } else if (m_deepCwDecoder) {
         const auto pitch = m_radio.cwPitch();
         if (pitch && cwPitchHz(*pitch) < DeepCwDecoder::kMinPitchHz)
