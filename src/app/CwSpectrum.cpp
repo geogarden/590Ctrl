@@ -20,10 +20,15 @@ constexpr float kQuietestFloorDb = -100;
 constexpr int kLabelStepHz = 400;
 constexpr int kTickStepHz = 100;
 
-QRgb signalColor(float db)
+// At narrow widths the global noise estimate includes the receiver stopband.
+// Limit visible depth below the recent peak and keep bright marks coloured.
+double waterfallLevel(float db, float floor, float peak, int widthHz)
 {
-    // Relative to the local noise floor, so strong stations do not wash out weak traces.
-    return cwPalette::color((db + 6.0) / 40.0);
+    const double narrow = std::clamp((400.0 - widthHz) / 350.0, 0.0, 1.0);
+    const double depth = 36.0 - 12.0 * narrow;
+    const double black = std::max(floor - 5.0, peak - depth);
+    const double ceiling = 0.84 - 0.18 * narrow;
+    return ceiling * std::clamp((db - black) / std::max(20.0, peak - black), 0.0, 1.0);
 }
 
 
@@ -77,7 +82,7 @@ void CwSpectrum::stop(const QString &message)
     update();
 }
 
-void CwSpectrum::addSamples(const float *samples, qsizetype count)
+void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz)
 {
     if (!m_running || !m_spectrum.push(samples, count))
         return;
@@ -89,6 +94,14 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count)
     std::nth_element(sorted.begin(), middle, sorted.end());
     const float floor = std::max(*middle, kQuietestFloorDb);
     const float peak = *std::max_element(levels.begin(), levels.end());
+    if (widthHz <= 0) widthHz = 400;
+    if (!m_scaled || widthHz != m_waterWidth) {
+        m_waterWidth = widthHz;
+        m_waterPeak = peak;
+    } else {
+        // Slow release across key-up gaps, immediate attack on the next mark.
+        m_waterPeak = std::max(peak, m_waterPeak - 0.35f);
+    }
     if (!m_scaled) {
         m_scaled = true;
         m_floor = floor;
@@ -106,7 +119,7 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count)
         std::memmove(bits + stride, bits, size_t(stride * (m_waterfall.height() - 1)));
         auto *row = reinterpret_cast<QRgb *>(bits);
         for (int i = 0; i < m_waterfall.width(); ++i)
-            row[i] = signalColor(levels[size_t(i)] - m_floor);
+            row[i] = cwPalette::color(waterfallLevel(levels[size_t(i)], m_floor, m_waterPeak, widthHz));
     }
     update();
 }

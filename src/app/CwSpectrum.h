@@ -27,7 +27,7 @@ public:
     void stop(const QString &message = {});
     bool isRunning() const { return m_running; }
     // Mono receive audio at 48 kHz.
-    void addSamples(const float *samples, qsizetype count);
+    void addSamples(const float *samples, qsizetype count, int widthHz = 400);
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -45,6 +45,8 @@ private:
     std::vector<float> m_trace;   // dB, smoothed: up at once, down slowly
     QImage m_waterfall;  // newest FFT row first
     float m_floor = 0;            // the noise level, and
+    float m_waterPeak = 0;
+    int m_waterWidth = 0;
     float m_top = 0;              // the strongest signal lately: the scale runs between them
     bool m_scaled = false;
     bool m_running = false;

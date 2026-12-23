@@ -696,7 +696,8 @@ MainWindow::MainWindow(QWidget *parent)
         }
         if (m_multiCw->active())
             m_multiCw->push(m_rxMono.data(), qsizetype(m_rxMono.size()), cwPitchHz(m_pitchSlider->value()));
-        m_cwSpectrum->addSamples(m_rxMono.data(), qsizetype(m_rxMono.size()));
+        m_cwSpectrum->addSamples(m_rxMono.data(), qsizetype(m_rxMono.size()),
+                                 m_radio.filterValue(FilterCommand::FW).value_or(400));
     });
     connect(&m_radioAudio, &RadioAudio::failed, this, [this](const QString &message) {
         if (m_deepCwDecoder || m_multiCw->active())
