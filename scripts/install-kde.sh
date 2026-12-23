@@ -7,6 +7,35 @@ menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build "$build" --parallel 2 --target 590Ctrl
 test -x "$build/590Ctrl"
+# The launcher runs from the build tree, without cmake --install.
+# Stage the matching runtime and model in DeepCwDecoder's search paths.
+ort=$(sed -n 's/^ONNXRUNTIME_DIR:PATH=//p' "$build/CMakeCache.txt")
+ort=${ort:-"$root/third_party/onnxruntime"}
+if [[ -f "$ort/include/onnxruntime_cxx_api.h" ]]; then
+    lib="$ort/lib/libonnxruntime.so"
+    if [[ ! -f "$lib" ]]; then
+        lib=$(find "$ort/lib" -maxdepth 1 -type f -name 'libonnxruntime.so.*' | sort -V | tail -n 1)
+    fi
+    if [[ -z "$lib" || ! -s "$lib" ]]; then
+        echo "Brak biblioteki ONNX Runtime w $ort/lib" >&2
+        exit 1
+    fi
+    # Rename atomically so an already running decoder can finish using the old inode.
+    staged=$(mktemp "$build/.onnxruntime-XXXXXXXX")
+    trap 'rm -f "$staged"' EXIT
+    install -m 755 "$lib" "$staged"
+    mv -fT "$staged" "$build/libonnxruntime.so"
+    trap - EXIT
+    mkdir -p "$build/DeepCw"
+    for file in model.onnx model.onnx.json; do
+        if [[ ! "$root/resources/deepcw/$file" -ef "$build/DeepCw/$file" ]]; then
+            cp --remove-destination "$root/resources/deepcw/$file" "$build/DeepCw/"
+        fi
+    done
+    echo "DeepCW: $lib → $build/libonnxruntime.so"
+else
+    echo "Uwaga: kompilacja bez DeepCW (brak nagłówków ONNX Runtime)." >&2
+fi
 mkdir -p "$menu"
 entry="$menu/590ctrl.desktop"
 old="$menu/590ctrl-pasmo.desktop"
