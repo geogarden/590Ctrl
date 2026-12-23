@@ -90,7 +90,7 @@ public:
         : QSyntaxHighlighter(view->document()), m_view(view), m_pick(std::move(pick))
     {
         view->viewport()->installEventFilter(this);
-        view->setToolTip(QObject::tr("Kliknij pogrubiony znak, aby użyć go w makrach CW."));
+        view->setToolTip(QObject::tr("Kliknij lub zaznacz znak, aby wstawić go do makr CW i pola QRZ Look Up."));
     }
 
 protected:
@@ -118,8 +118,20 @@ protected:
             } else {
                 const QString pressed = m_pressed;
                 m_pressed.clear();
-                if (plain && !pressed.isEmpty() && (point - m_start).manhattanLength() < QApplication::startDragDistance()
-                    && pressed == callAt(point) && !m_view->textCursor().hasSelection())
+                const QTextCursor selection = m_view->textCursor();
+                if (plain && selection.hasSelection()) {
+                    // Match against the original block to reject partial calls and multiple tokens.
+                    QTextCursor start = selection;
+                    start.setPosition(selection.selectionStart());
+                    const QString selected = selection.selectedText();
+                    const QString call = selected.trimmed();
+                    const int offset = start.positionInBlock() + int(selected.indexOf(call));
+                    const auto match = calls().match(start.block().text(), offset);
+                    if (!call.isEmpty() && match.hasMatch() && match.capturedStart() == offset
+                        && match.captured() == call)
+                        m_pick(call.toUpper());
+                } else if (plain && !pressed.isEmpty() && (point - m_start).manhattanLength() < QApplication::startDragDistance()
+                    && pressed == callAt(point))
                     m_pick(pressed);
             }
         }
@@ -2208,6 +2220,16 @@ QWidget *MainWindow::createCwPage()
     });
     auto pickCall = [this, callField](const QString &call) {
         callField->setText(call);
+        if (m_qrzCall && m_qrzCall->text() != call) {
+            m_qrzCall->setText(call);
+            setCallWorked(false);
+            m_qrzTable->setRowCount(0);
+            m_qrzImage->clear();
+            m_qrzImage->hide();
+            m_qrzImageUrl.clear();
+            m_lastLookup.reset();
+            setQrzStatus(QString(), false);
+        }
         QString draft = m_cwEdit->text();
         if (!draft.isEmpty() && draft == callField->property("cwPreview").toString()
             && !callField->property("cwTemplate").toString().isEmpty())
