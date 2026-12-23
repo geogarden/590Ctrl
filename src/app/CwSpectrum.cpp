@@ -207,8 +207,11 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     p.drawLine(QPointF(box.left(), std::round(plot.bottom()) + 0.5), QPointF(box.right(), std::round(plot.bottom()) + 0.5));
 
     if (m_running && m_scaled) {
-        const float bottomDb = m_floor - kBelowFloorDb;
-        const float spanDb = std::max(kMinSpanDb, m_top + kHeadroomDb - bottomDb);
+        const float baseDb = m_floor - kBelowFloorDb;
+        const float spanDb = std::max(kMinSpanDb, m_top + kHeadroomDb - baseDb);
+        // Raise the cutoff by one grid interval without changing the waterfall.
+        const float stepDb = spanDb / divisions;
+        const float bottomDb = baseDb + stepDb;
         // One solid column per FFT bin, centred on the waterfall sample.
         p.save();
         p.setClipRect(scope);
@@ -225,6 +228,33 @@ void CwSpectrum::paintEvent(QPaintEvent *)
             const double right = xAt(hz + kStepHz / 2);
             const double h = level * scope.height();
             p.fillRect(QRectF(left, divider - h, std::max(1.0, right - left), h), bars);
+        }
+        p.restore();
+
+        // Relative dB above the tracked noise floor, not calibrated RF power.
+        p.save();
+        p.setClipRect(scope);
+        QFont axis = small;
+        axis.setPixelSize(10);
+        p.setFont(axis);
+        const QFontMetrics fm(axis);
+        const qreal spacing = scope.height() / divisions;
+        const int stride = spacing >= fm.height() + 1 ? 1 : 2;
+        auto label = [&](qreal y, const QString &value) {
+            const QRectF tag(scope.left(), y - fm.height() / 2.0,
+                             fm.horizontalAdvance(value) + 6, fm.height());
+            p.fillRect(tag, QColor(3, 14, 33, 205));
+            p.setPen(QColor(188, 220, 244));
+            p.drawText(tag, Qt::AlignCenter, value);
+        };
+        if (scope.height() >= 2 * fm.height()) {
+            if (spacing >= 1.5 * fm.height())
+                label(scope.top() + fm.height() / 2.0, QStringLiteral("dB"));
+            for (int i = 1; i < divisions; i += stride) {
+                const float aboveNoise = bottomDb - m_floor + (divisions - i) * stepDb;
+                label(scope.top() + spacing * i, QString::number(qRound(aboveNoise))
+                      + (spacing < 1.5 * fm.height() && i == 1 ? QStringLiteral(" dB") : QString()));
+            }
         }
         p.restore();
     }
