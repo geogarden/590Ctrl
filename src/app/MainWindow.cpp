@@ -8,6 +8,7 @@
 #include "PowerButton.h"
 #include "CatMonitor.h"
 #include "CwSpectrum.h"
+#include "CwPalette.h"
 #include "EqualizerPanel.h"
 #include "MenuPanel.h"
 #include "MiniWindow.h"
@@ -23,6 +24,7 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QBrush>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -96,6 +98,7 @@ protected:
     {
         QTextCharFormat bold;
         bold.setFontWeight(QFont::Bold);
+        bold.setForeground(QBrush(QColor::fromRgb(cwPalette::pitch)));
         auto matches = calls().globalMatch(text);
         while (matches.hasNext()) {
             const auto match = matches.next();
