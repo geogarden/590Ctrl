@@ -61,7 +61,8 @@ public:
         auto f=font(); f.setPixelSize(11);p.setFont(f);
         auto pos=[&](int hz){return r.bottom()-qRound((hz-low)*(r.height()-1.)/(high-low));};
         int step=100;
-        for(int d:{100,200,250,500,1000}) {
+        for(int d:{50,100,200,250,500,1000}) {
+            if(d==50 && high-low>300) continue;
             step=d;
             if(d*r.height()>=(high-low)*21) break;
         }
@@ -106,7 +107,7 @@ Panadapter::Panadapter() {
     connect(pause,&QPushButton::toggled,this,[this](bool on){pause->setText(on?"Wznów":"Pauza");});
     auto row=new QHBoxLayout;layout->addLayout(row);
     auto band=new QComboBox;
-    band->addItems({"0–3000 Hz","300–1000 Hz","0–1500 Hz","0–3600 Hz"});
+    band->addItems({"0–3000 Hz","600–900 Hz","0–1500 Hz","0–3600 Hz","300–1000 Hz"});
     row->addWidget(band);
     auto speed=new QComboBox;speed->addItems({"4 s","8 s","12 s","20 s"});row->addWidget(speed);
     auto option=[this](QComboBox *box,QString key,int def,auto apply){
@@ -117,9 +118,10 @@ Panadapter::Panadapter() {
             apply(i);QSettings().setValue(key,i);view->update();
         });
     };
-    option(band,"rxScope/band",0,[this](int i){
-        const int ends[]={3000,1000,1500,3600};
-        view->low=i==1?300:0;view->high=ends[i];
+    option(band,"rxScope/band",1,[this](int i){
+        const int starts[]={0,600,0,0,300};
+        const int ends[]={3000,900,1500,3600,1000};
+        view->low=starts[i];view->high=ends[i];
     });
     option(speed,"rxScope/time",2,[this](int i){view->seconds=(i==3?20:(i+1)*4);});
     auto levels=new QHBoxLayout;layout->addLayout(levels);
