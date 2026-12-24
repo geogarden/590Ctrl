@@ -27,6 +27,7 @@
 #include <QBrush>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QTimer>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDesktopServices>
@@ -2046,6 +2047,54 @@ QWidget *MainWindow::createCwPage()
     });
     auto *tuneRow = new QHBoxLayout;
     tuneRow->addWidget(m_cwTuneButton);
+    auto *autoDelay = new QCheckBox(tr("Auto BK-IN"));
+    autoDelay->setToolTip(tr("Dopasuj opóźnienie do WPM radia (10 kropek, maks. 1000 ms). "
+                             "Nadawanie włączasz osobno przyciskiem BREAK-IN."));
+    autoDelay->setChecked(QSettings().value("cw/autoBreakInDelay", true).toBool());
+    tuneRow->addWidget(autoDelay);
+
+    auto *delayTimer = new QTimer(autoDelay);
+    delayTimer->setSingleShot(true);
+    delayTimer->setInterval(150);
+    const auto scheduleDelay = [this, autoDelay, delayTimer] {
+        const bool connected = m_radio.state() == Radio::State::Connected;
+        const bool automatic = autoDelay->isChecked() && isCwMode(m_radio.mode());
+        m_breakInDelaySlider->setEnabled(connected && !automatic);
+        if (connected && automatic)
+            delayTimer->start();
+        else
+            delayTimer->stop();
+    };
+    connect(autoDelay, &QCheckBox::toggled, this, [scheduleDelay](bool enabled) {
+        QSettings().setValue("cw/autoBreakInDelay", enabled);
+        scheduleDelay();
+    });
+    connect(&m_radio, &Radio::stateChanged, this, scheduleDelay, Qt::QueuedConnection);
+    connect(&m_radio, &Radio::modeChanged, this, scheduleDelay);
+    connect(m_keyerSpeedSlider, &QSlider::valueChanged, this, scheduleDelay);
+    connect(&m_radio, &Radio::keyerChanged, this, [this, scheduleDelay, lastSpeed = 0]() mutable {
+        const int speed = m_radio.keyerSpeed().value_or(0);
+        if (m_radio.breakInDelay() && lastSpeed != speed) {
+            lastSpeed = speed;
+            scheduleDelay();
+        }
+    });
+    connect(delayTimer, &QTimer::timeout, this, [this, autoDelay] {
+        const int speed = m_radio.keyerSpeed().value_or(0);
+        if (!autoDelay->isChecked() || m_radio.state() != Radio::State::Connected
+            || !isCwMode(m_radio.mode()) || speed <= 0 || !m_radio.breakInDelay())
+            return;
+        const auto automaticBreakInMs = [](int wpm) {
+            // Ten dots, rounded up to a supported CAT SD step.
+            const int divisor = wpm * kBreakInDelayStep;
+            const int ms = ((12000 + divisor - 1) / divisor) * kBreakInDelayStep;
+            return ms > kBreakInDelayMax ? kBreakInDelayMax : ms;
+        };
+        const int ms = automaticBreakInMs(speed);
+        if (m_radio.breakInDelay() != ms)
+            m_radio.setBreakInDelay(ms);
+        refreshKeyer();
+    });
     tuneRow->addStretch();
     m_cwSpectrum = new CwSpectrum;
 
