@@ -28,6 +28,7 @@ class QLabel;
 class QPushButton;
 class QSettings;
 class QSlider;
+class WinKeyPanel;
 class QSpinBox;
 class QLineEdit;
 class QTabWidget;
@@ -234,6 +235,7 @@ private:
     QPushButton *m_notchWideButton = nullptr;
     QSlider *m_notchSlider = nullptr;
 
+    WinKeyPanel *m_winKey = nullptr;
     QSlider *m_keyerSpeedSlider = nullptr;
     QSlider *m_pitchSlider = nullptr;
     QPushButton *m_breakInButton = nullptr;   // VOX key, which is break-in in CW

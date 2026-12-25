@@ -82,7 +82,7 @@ target_link_libraries(ts590core PUBLIC Qt6::Core Qt6::SerialPort Qt6::Network Qt
 
 set(APP_SOURCES
     src/app/Panadapter.cpp src/app/Panadapter.h
-    src/app/MainWindow.h src/app/MainWindow.cpp
+    src/app/MainWindow.h src/app/MainWindow.cpp src/app/WinKeyPanel.h
     src/app/FrequencyDisplay.h src/app/FrequencyDisplay.cpp
     src/app/EqualizerPanel.h src/app/EqualizerPanel.cpp
     src/app/MenuPanel.h src/app/MenuPanel.cpp

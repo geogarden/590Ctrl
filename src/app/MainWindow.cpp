@@ -1,6 +1,7 @@
 #include "PolishDescriptions.h"
 #include "MainWindow.h"
 #include "MultiCwPanel.h"
+#include "WinKeyPanel.h"
 #include <QStackedWidget>
 
 #include "AppStyle.h"
@@ -1049,6 +1050,7 @@ void MainWindow::shutDown()
 {
     if (std::exchange(m_shutDown, true))
         return;
+    if (m_winKey) m_winKey->closeSession();
     m_tci.close();   // releases transmit if a TCI client keyed it
     m_radioAudio.drop(m_cwSpectrum);
     if (m_multiCw->active()) {
@@ -2121,6 +2123,9 @@ QWidget *MainWindow::createCwPage()
     m_cwEdit->setToolTip(tr("Letters, digits and . , / ? = : ' \" ( ) * + - @. "
                             "Prosigns: [ BT, ] KN, < AS, > SK, _ AR, \\ BK, # HH, % SN."));
     m_radioControls << m_cwEdit;
+    m_winKey = new WinKeyPanel([this] {
+        if (!m_shutDown) refreshKeyer();
+    });
     m_cwSendButton = new QPushButton(tr("SEND"));
     m_cwSendButton->setToolTip(tr("Key the text (CW mode only)"));
     auto *txHistory = new QPlainTextEdit;
@@ -2140,7 +2145,11 @@ QWidget *MainWindow::createCwPage()
             return;
         }
         const QString message = m_cwEdit->text();
-        m_radio.sendCw(message);
+        if (m_winKey->selected()) {
+            if (!m_winKey->enqueue(message, m_keyerSpeedSlider->value())) return;
+        } else {
+            m_radio.sendCw(message);
+        }
         txHistory->appendPlainText(QDateTime::currentDateTimeUtc().toString("HH:mm:ss") + "  " + message);
         m_cwEdit->clear();
     };
@@ -2148,7 +2157,10 @@ QWidget *MainWindow::createCwPage()
     connect(m_cwEdit, &QLineEdit::returnPressed, this, send);
     m_cwStopButton = new QPushButton(tr("STOP"));
     m_cwStopButton->setToolTip(tr("Stop sending and drop any text not yet keyed"));
-    connect(m_cwStopButton, &QPushButton::clicked, &m_radio, &Radio::stopCw);
+    connect(m_cwStopButton, &QPushButton::clicked, this, [this] {
+        if (m_winKey->selected()) m_winKey->abortTx();
+        else m_radio.stopCw();
+    });
     m_cwQueueLabel = new QLabel;
     m_cwQueueLabel->setProperty("dim", true);
     auto *entryRow = new QHBoxLayout;
@@ -2472,6 +2484,7 @@ QWidget *MainWindow::createCwPage()
     addMacro(extraRow, tr("M7"), QStringLiteral("cw/macros/extra2"), QString());
     extraRow->addWidget(callField, 1);
     right->addLayout(extraRow);
+    right->addWidget(m_winKey);
     right->addWidget(m_cwQueueLabel);
     right->addStretch(0);   // takes the space when the TS-590S hides the decoder
 
@@ -3043,8 +3056,12 @@ void MainWindow::refreshKeyer()
 
     m_cwTuneButton->setChecked(connected && m_radio.cwTune());
     m_cwTuneButton->setEnabled(cw);
-    m_cwSendButton->setEnabled(cw);
     const int queued = connected ? m_radio.cwQueued() : 0;
+    const QString port = m_portCombo ? m_portCombo->currentData().toString() : QString();
+    const QString device = m_portCombo && m_portCombo->currentData(Qt::UserRole + 2).toBool()
+                               ? QStringLiteral("/dev/kenwood") : port;
+    m_winKey->radioState(cw && port != kSimulatorPort && !m_shutDown, device, queued > 0);
+    m_cwSendButton->setEnabled(cw && (!m_winKey->selected() || m_winKey->ready()));
     m_cwStopButton->setEnabled(cw);
     m_cwQueueLabel->setText(queued > 0             ? tr("Sending…")
                             : connected && !cw ? tr("Switch to CW or CW-R to send")
