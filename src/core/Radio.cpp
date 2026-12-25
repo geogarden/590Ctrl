@@ -388,9 +388,6 @@ void Radio::pollMeter()
     m_link.query("SM0;");
     // SWR/COMP/ALC only mean something on transmit; one RM read returns all three.
     if (m_transmitting) {
-        // Break-in can end without an unsolicited RX frame. Recheck the
-        // actual state before the next meter cycle, without forcing RX.
-        m_link.query("IF;");
         m_link.query("RM;");
         return;
     }
@@ -403,7 +400,7 @@ void Radio::pollMeter()
     // port can switch off, and which a radio may not send for every change.
     // Check it is still on, and read the frequencies slowly so the display
     // follows the tuning knob regardless.
-    static constexpr const char *stateReads[] = {"IF;", "AI;", "FA;", "FB;"};
+    static constexpr const char *stateReads[] = {"AI;", "FA;", "FB;"};
     m_link.query(stateReads[m_statePoll++ % std::size(stateReads)]);
 }
 

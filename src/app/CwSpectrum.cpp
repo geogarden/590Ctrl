@@ -32,27 +32,11 @@ double waterfallLevel(float db, float floor, float peak, int widthHz)
 }
 
 
-bool inTxBand(double hz, int pitch)
-{
-    return pitch > 0 && std::abs(hz - pitch) <= 25.0;
-}
-
-QRgb amber(double level, double brightness)
-{
-    const double v = std::clamp(level, 0.0, 1.0) * brightness;
-    return qRgb(qRound(2 + 253 * v), qRound(14 + 173 * v * v), qRound(40 + 35 * v * v));
-}
-
 }   // namespace
 
 CwSpectrum::CwSpectrum(QWidget *parent)
     : QWidget(parent), m_spectrum(kLowHz, kHighHz, kStepHz), m_trace(size_t(m_spectrum.bins()), 0.f)
 {
-    m_audioTimeout.setSingleShot(true);
-    connect(&m_audioTimeout, &QTimer::timeout, this, [this] {
-        m_audioStatus = tr("brak danych audio");
-        update();
-    });
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setToolTip(tr("The audio being received, %1 to %2 Hz. The amber line is the CW pitch: tune until the signal's "
                   "peak sits on it.")
@@ -70,18 +54,11 @@ QSize CwSpectrum::minimumSizeHint() const
     return {160, 108};
 }
 
-void CwSpectrum::setTxBrightness(int percent)
-{
-    m_txLight = std::clamp(percent, 10, 100) / 100.0;
-    update();
-}
-
 void CwSpectrum::setPitchHz(int hz)
 {
     if (hz == m_pitchHz)
         return;
     m_pitchHz = hz;
-    if (m_tx) m_scaled = false;
     update();
 }
 
@@ -90,56 +67,28 @@ void CwSpectrum::start()
     m_message.clear();
     if (!m_running) {
         m_running = true;
-        m_audioStatus = tr("oczekiwanie");
-        m_audioTimeout.start(800);
         m_scaled = false;
         m_spectrum.reset();
         m_waterfall = QImage(m_spectrum.bins(), 200, QImage::Format_RGB32);
         m_waterfall.fill(cwPalette::ramp[0]);
-        m_inactiveWaterfall = m_waterfall.copy();
-        m_rowFrame = 0;
     }
     update();
 }
 
 void CwSpectrum::stop(const QString &message)
 {
-    m_audioTimeout.stop();
     m_running = false;
     m_message = message;
     update();
 }
 
-void CwSpectrum::setTransmitting(bool tx)
+void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz)
 {
-    if (tx != m_tx) {
-        m_audioStatus = tr("oczekiwanie");
-        if (m_running) m_audioTimeout.start(800);
-        // Pause the opposite history, so transmitting never scrolls away RX.
-        m_waterfall.swap(m_inactiveWaterfall);
-        m_rowFrame = 0;
-        m_tx = tx;
-        m_scaled = false;
-        m_spectrum.reset();
-        update();
-    }
-}
-
-void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, bool tx)
-{
-    if (!m_running || count <= 0) return;
-    setTransmitting(tx);
-    m_audioTimeout.start(800);
+    if (!m_running) return;
     float amplitude = 0.f;
     for (qsizetype i = 0; i < count; ++i)
         amplitude = std::max(amplitude, std::abs(samples[i]));
-    if (amplitude <= 1e-6f) {
-        m_audioStatus = tr("cisza audio");
-        update();
-        if (!tx) return;  // USB mute must not scroll away the RX history.
-    } else {
-        m_audioStatus = tr("%1 dBFS").arg(qRound(20.0 * std::log10(amplitude)));
-    }
+    m_dbfs = qRound(20.0 * std::log10(std::max(amplitude, 1e-6f)));
     if (!m_spectrum.push(samples, count))
         return;
     const std::vector<float> &levels = m_spectrum.levels();
@@ -148,19 +97,8 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
     std::vector<float> sorted = levels;
     const auto middle = sorted.begin() + qsizetype(sorted.size()) * 7 / 10;
     std::nth_element(sorted.begin(), middle, sorted.end());
-    const float floor = std::max(*middle, m_tx ? kQuietestFloorDb : -125.f);
-    float peak = *std::max_element(levels.begin(), levels.end());
-    if (m_tx) {
-        // Only the display is filtered. Do not feed masked audio to the decoder.
-        peak = floor;
-        for (int i = 0; i < m_spectrum.bins(); ++i)
-            if (inTxBand(m_spectrum.frequency(i), m_pitchHz))
-                peak = std::max(peak, levels[size_t(i)]);
-    }
-    if (!m_tx && peak <= -125.f) {
-        update();
-        return;
-    }
+    const float floor = std::max(*middle, kQuietestFloorDb);
+    const float peak = *std::max_element(levels.begin(), levels.end());
     if (widthHz <= 0) widthHz = 400;
     if (!m_scaled || widthHz != m_waterWidth) {
         m_waterWidth = widthHz;
@@ -168,8 +106,6 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
     } else {
         // Slow release across key-up gaps, immediate attack on the next mark.
         m_waterPeak = std::max(peak, m_waterPeak - 0.35f);
-        // A loud sidetone leaking into the first RX frame must not mask weak signals.
-        if (!m_tx) m_waterPeak = std::min(m_waterPeak, peak + 15.f);
     }
     if (!m_scaled) {
         m_scaled = true;
@@ -185,24 +121,10 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
     if (!m_waterfall.isNull()) {
         auto *bits = m_waterfall.bits();
         const auto stride = m_waterfall.bytesPerLine();
-        // Keep the strongest colour per bin across three frames (~24 s at 25 fps).
-        if (m_rowFrame == 0)
-            std::memmove(bits + stride, bits, size_t(stride * (m_waterfall.height() - 1)));
+        std::memmove(bits + stride, bits, size_t(stride * (m_waterfall.height() - 1)));
         auto *row = reinterpret_cast<QRgb *>(bits);
-        for (int i = 0; i < m_waterfall.width(); ++i) {
-            const QRgb previous = row[i];
-            if (m_tx) {
-                const double base = std::max(m_floor + 6.f, m_waterPeak - 24.f);
-                const double level = (levels[size_t(i)] - base) / std::max(14.0, m_waterPeak - base);
-                row[i] = inTxBand(m_spectrum.frequency(i), m_pitchHz) ? amber(level, m_txLight)
-                                                                     : cwPalette::ramp[0];
-            } else {
-                row[i] = cwPalette::color(waterfallLevel(levels[size_t(i)], m_floor, m_waterPeak, widthHz));
-            }
-            if (m_rowFrame && qGray(previous) > qGray(row[i]))
-                row[i] = previous;
-        }
-        m_rowFrame = (m_rowFrame + 1) % 3;
+        for (int i = 0; i < m_waterfall.width(); ++i)
+            row[i] = cwPalette::color(waterfallLevel(levels[size_t(i)], m_floor, m_waterPeak, widthHz));
     }
     update();
 }
@@ -251,7 +173,7 @@ void CwSpectrum::paintEvent(QPaintEvent *)
     const QRectF scope(plot.left(), plot.top(), plot.width(), divider - plot.top());
     const QRectF waterfall(plot.left(), divider, plot.width(), plot.bottom() - divider);
     p.fillRect(plot, QColor::fromRgb(cwPalette::ramp[0]));
-    if (m_running && !m_waterfall.isNull()) {
+    if (m_running && m_scaled && !m_waterfall.isNull()) {
         p.save();
         p.setRenderHint(QPainter::SmoothPixmapTransform);
         // Align the centre of each edge bin with the corresponding frequency tick.
@@ -316,13 +238,11 @@ void CwSpectrum::paintEvent(QPaintEvent *)
         QLinearGradient spectrum(0, divider, 0, scope.top());
         // Start above the background shade to keep low-level bins visible.
         for (int i = 0; i <= 5; ++i)
-            spectrum.setColorAt(i / 5.0, QColor::fromRgb(m_tx ? amber(0.55 + i * 0.09, m_txLight)
-                                                               : cwPalette::ramp[i + 2]));
+            spectrum.setColorAt(i / 5.0, QColor::fromRgb(cwPalette::ramp[i + 2]));
         const QBrush bars(spectrum);
         for (int b = 0; b < m_spectrum.bins(); ++b) {
             const double level = std::clamp((m_trace[size_t(b)] - bottomDb) / spanDb, 0.f, 1.f);
             const double hz = m_spectrum.frequency(b);
-            if (m_tx && !inTxBand(hz, m_pitchHz)) continue;
             const double left = xAt(hz - kStepHz / 2);
             const double right = xAt(hz + kStepHz / 2);
             const double h = level * scope.height();
@@ -378,12 +298,13 @@ void CwSpectrum::paintEvent(QPaintEvent *)
                                  QPointF(x, scope.top() + h)}));
     }
 
-    if (m_running) {
+    if (m_running && m_scaled) {
         p.setFont(small);
-        p.setPen(m_tx ? QColor(255, 185, 75) : QColor(109, 207, 240));
+        p.setPen(QColor(109, 207, 240));
         p.drawText(scope.adjusted(0, 1, -5, 0), Qt::AlignTop | Qt::AlignRight,
-                   (m_tx ? QStringLiteral("TX ") : QStringLiteral("RX ")) + m_audioStatus);
+                   QStringLiteral("%1 dBFS").arg(m_dbfs));
     }
+
     // Draw last, outside the spectrum clip, so both edges stay visible.
     if (!note) {
         p.setRenderHint(QPainter::Antialiasing, false);
