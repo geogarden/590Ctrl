@@ -27,7 +27,8 @@ public:
     void stop(const QString &message = {});
     bool isRunning() const { return m_running; }
     // Mono receive audio at 48 kHz.
-    void addSamples(const float *samples, qsizetype count, int widthHz = 400);
+    void addSamples(const float *samples, qsizetype count, int widthHz = 400, bool tx = false);
+    void setTxBrightness(int percent);
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -48,6 +49,8 @@ private:
     float m_waterPeak = 0;
     int m_waterWidth = 0;
     float m_top = 0;              // the strongest signal lately: the scale runs between them
+    bool m_tx = false;
+    double m_txLight = 0.75;
     bool m_scaled = false;
     bool m_running = false;
     int m_pitchHz = 0;

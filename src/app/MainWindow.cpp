@@ -711,7 +711,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_multiCw->active())
             m_multiCw->push(m_rxMono.data(), qsizetype(m_rxMono.size()), cwPitchHz(m_pitchSlider->value()));
         m_cwSpectrum->addSamples(m_rxMono.data(), qsizetype(m_rxMono.size()),
-                                 m_radio.filterValue(FilterCommand::FW).value_or(400));
+                                 m_radio.filterValue(FilterCommand::FW).value_or(400), m_radio.transmitting());
     });
     connect(&m_radioAudio, &RadioAudio::failed, this, [this](const QString &message) {
         if (m_deepCwDecoder || m_multiCw->active())
@@ -2100,6 +2100,20 @@ QWidget *MainWindow::createCwPage()
     });
     tuneRow->addStretch();
     m_cwSpectrum = new CwSpectrum;
+    auto *txLight = new QSlider(Qt::Horizontal);
+    auto *txValue = new QLabel;
+    txLight->setRange(10, 100);
+    txLight->setToolTip(tr("Jasność bursztynowego widma i nowych linii wodospadu TX (±25 Hz wokół tonu CW). Nie zmienia mocy."));
+    keyerRows.add(new QLabel(tr("Jasność TX")), txLight, txValue);
+    connect(txLight, &QSlider::valueChanged, this, [this, txValue](int value) {
+        txValue->setText(tr("%1%").arg(value));
+        m_cwSpectrum->setTxBrightness(value);
+        QSettings().setValue("cw/txBrightness", value);
+    });
+    const int initialLight = qBound(10, QSettings().value("cw/txBrightness", 75).toInt(), 100);
+    txLight->setValue(initialLight);
+    txValue->setText(tr("%1%").arg(initialLight));
+    m_cwSpectrum->setTxBrightness(initialLight);
 
     auto *keyer = new QWidget;
     auto *keyerLayout = new QVBoxLayout(keyer);
