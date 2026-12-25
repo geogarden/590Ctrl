@@ -48,6 +48,11 @@ QRgb amber(double level, double brightness)
 CwSpectrum::CwSpectrum(QWidget *parent)
     : QWidget(parent), m_spectrum(kLowHz, kHighHz, kStepHz), m_trace(size_t(m_spectrum.bins()), 0.f)
 {
+    m_audioTimeout.setSingleShot(true);
+    connect(&m_audioTimeout, &QTimer::timeout, this, [this] {
+        m_audioStatus = tr("brak danych audio");
+        update();
+    });
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setToolTip(tr("The audio being received, %1 to %2 Hz. The amber line is the CW pitch: tune until the signal's "
                   "peak sits on it.")
@@ -85,6 +90,8 @@ void CwSpectrum::start()
     m_message.clear();
     if (!m_running) {
         m_running = true;
+        m_audioStatus = tr("oczekiwanie");
+        m_audioTimeout.start(800);
         m_scaled = false;
         m_spectrum.reset();
         m_waterfall = QImage(m_spectrum.bins(), 200, QImage::Format_RGB32);
@@ -97,15 +104,17 @@ void CwSpectrum::start()
 
 void CwSpectrum::stop(const QString &message)
 {
+    m_audioTimeout.stop();
     m_running = false;
     m_message = message;
     update();
 }
 
-void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, bool tx)
+void CwSpectrum::setTransmitting(bool tx)
 {
-    if (!m_running) return;
     if (tx != m_tx) {
+        m_audioStatus = tr("oczekiwanie");
+        if (m_running) m_audioTimeout.start(800);
         // Pause the opposite history, so transmitting never scrolls away RX.
         m_waterfall.swap(m_inactiveWaterfall);
         m_rowFrame = 0;
@@ -113,6 +122,23 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
         m_scaled = false;
         m_spectrum.reset();
         update();
+    }
+}
+
+void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, bool tx)
+{
+    if (!m_running || count <= 0) return;
+    setTransmitting(tx);
+    m_audioTimeout.start(800);
+    float amplitude = 0.f;
+    for (qsizetype i = 0; i < count; ++i)
+        amplitude = std::max(amplitude, std::abs(samples[i]));
+    if (amplitude <= 1e-6f) {
+        m_audioStatus = tr("cisza audio");
+        update();
+        if (!tx) return;  // USB mute must not scroll away the RX history.
+    } else {
+        m_audioStatus = tr("%1 dBFS").arg(qRound(20.0 * std::log10(amplitude)));
     }
     if (!m_spectrum.push(samples, count))
         return;
@@ -122,7 +148,7 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
     std::vector<float> sorted = levels;
     const auto middle = sorted.begin() + qsizetype(sorted.size()) * 7 / 10;
     std::nth_element(sorted.begin(), middle, sorted.end());
-    const float floor = std::max(*middle, kQuietestFloorDb);
+    const float floor = std::max(*middle, m_tx ? kQuietestFloorDb : -125.f);
     float peak = *std::max_element(levels.begin(), levels.end());
     if (m_tx) {
         // Only the display is filtered. Do not feed masked audio to the decoder.
@@ -131,6 +157,10 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
             if (inTxBand(m_spectrum.frequency(i), m_pitchHz))
                 peak = std::max(peak, levels[size_t(i)]);
     }
+    if (!m_tx && peak <= -125.f) {
+        update();
+        return;
+    }
     if (widthHz <= 0) widthHz = 400;
     if (!m_scaled || widthHz != m_waterWidth) {
         m_waterWidth = widthHz;
@@ -138,6 +168,8 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
     } else {
         // Slow release across key-up gaps, immediate attack on the next mark.
         m_waterPeak = std::max(peak, m_waterPeak - 0.35f);
+        // A loud sidetone leaking into the first RX frame must not mask weak signals.
+        if (!m_tx) m_waterPeak = std::min(m_waterPeak, peak + 15.f);
     }
     if (!m_scaled) {
         m_scaled = true;
@@ -346,6 +378,12 @@ void CwSpectrum::paintEvent(QPaintEvent *)
                                  QPointF(x, scope.top() + h)}));
     }
 
+    if (m_running) {
+        p.setFont(small);
+        p.setPen(m_tx ? QColor(255, 185, 75) : QColor(109, 207, 240));
+        p.drawText(scope.adjusted(0, 1, -5, 0), Qt::AlignTop | Qt::AlignRight,
+                   (m_tx ? QStringLiteral("TX ") : QStringLiteral("RX ")) + m_audioStatus);
+    }
     // Draw last, outside the spectrum clip, so both edges stay visible.
     if (!note) {
         p.setRenderHint(QPainter::Antialiasing, false);

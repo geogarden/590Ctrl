@@ -2100,6 +2100,7 @@ QWidget *MainWindow::createCwPage()
     });
     tuneRow->addStretch();
     m_cwSpectrum = new CwSpectrum;
+    connect(&m_radio, &Radio::transmitChanged, m_cwSpectrum, &CwSpectrum::setTransmitting);
     auto *txLight = new QSlider(Qt::Horizontal);
     auto *txValue = new QLabel;
     txLight->setRange(10, 100);
