@@ -3,7 +3,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFileInfo>
-#include <QHBoxLayout>
+#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -160,7 +160,7 @@ class WinKeyPanel final : public QWidget {
 
 public:
     explicit WinKeyPanel(std::function<void()> updateUi) : changed(std::move(updateUi)) {
-        auto *row = new QHBoxLayout(this);
+        auto *row = new QGridLayout(this);
         row->setContentsMargins(0, 0, 0, 0);
         route->addItems({tr("CAT"), tr("WinKeyer USB")});
         ports->setEditable(true);
@@ -171,12 +171,15 @@ public:
         ports->setToolTip(tr("Osobny port USB keyera, np. /dev/serial/by-id/… lub /dev/winkeyer"));
         ports->setEditText(QSettings().value("cw/wkPort").toString());
         route->setToolTip(tr("Sposób wysyłania tekstu i makr CW. Radio nadal korzysta z osobnego portu CAT."));
-        row->addWidget(new QLabel(tr("CW TX")));
-        row->addWidget(route);
-        row->addWidget(ports, 1);
-        row->addWidget(scan);
-        row->addWidget(link);
-        row->addWidget(state);
+        row->setHorizontalSpacing(8);
+        row->setVerticalSpacing(4);
+        row->setColumnStretch(1, 1);
+        row->addWidget(new QLabel(tr("CW TX")), 0, 0);
+        row->addWidget(route, 0, 1, 1, 2);
+        row->addWidget(ports, 1, 0, 1, 2);
+        row->addWidget(scan, 1, 2);
+        row->addWidget(state, 2, 0, 1, 2);
+        row->addWidget(link, 2, 2);
         state->setMaximumWidth(185);
         state->setMinimumWidth(75);
         state->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);

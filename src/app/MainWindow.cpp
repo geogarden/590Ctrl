@@ -1897,6 +1897,7 @@ QWidget *MainWindow::createSetupPage()
     speedRow->addWidget(m_connectButton);
     connection->addLayout(speedRow, 1, 1, 1, 2);
     connection->setColumnStretch(1, 1);
+    connection->addWidget(m_winKey, 2, 0, 1, 3);
 
     // ---- TCI
     m_tciSetupLabel = new QLabel;
@@ -2484,7 +2485,6 @@ QWidget *MainWindow::createCwPage()
     addMacro(extraRow, tr("M7"), QStringLiteral("cw/macros/extra2"), QString());
     extraRow->addWidget(callField, 1);
     right->addLayout(extraRow);
-    right->addWidget(m_winKey);
     right->addWidget(m_cwQueueLabel);
     right->addStretch(0);   // takes the space when the TS-590S hides the decoder
 
