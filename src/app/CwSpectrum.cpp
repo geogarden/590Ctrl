@@ -89,6 +89,8 @@ void CwSpectrum::start()
         m_spectrum.reset();
         m_waterfall = QImage(m_spectrum.bins(), 200, QImage::Format_RGB32);
         m_waterfall.fill(cwPalette::ramp[0]);
+        m_inactiveWaterfall = m_waterfall.copy();
+        m_rowFrame = 0;
     }
     update();
 }
@@ -104,6 +106,9 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
 {
     if (!m_running) return;
     if (tx != m_tx) {
+        // Pause the opposite history, so transmitting never scrolls away RX.
+        m_waterfall.swap(m_inactiveWaterfall);
+        m_rowFrame = 0;
         m_tx = tx;
         m_scaled = false;
         m_spectrum.reset();
@@ -148,9 +153,12 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
     if (!m_waterfall.isNull()) {
         auto *bits = m_waterfall.bits();
         const auto stride = m_waterfall.bytesPerLine();
-        std::memmove(bits + stride, bits, size_t(stride * (m_waterfall.height() - 1)));
+        // Keep the strongest colour per bin across three frames (~24 s at 25 fps).
+        if (m_rowFrame == 0)
+            std::memmove(bits + stride, bits, size_t(stride * (m_waterfall.height() - 1)));
         auto *row = reinterpret_cast<QRgb *>(bits);
         for (int i = 0; i < m_waterfall.width(); ++i) {
+            const QRgb previous = row[i];
             if (m_tx) {
                 const double base = std::max(m_floor + 6.f, m_waterPeak - 24.f);
                 const double level = (levels[size_t(i)] - base) / std::max(14.0, m_waterPeak - base);
@@ -159,7 +167,10 @@ void CwSpectrum::addSamples(const float *samples, qsizetype count, int widthHz, 
             } else {
                 row[i] = cwPalette::color(waterfallLevel(levels[size_t(i)], m_floor, m_waterPeak, widthHz));
             }
+            if (m_rowFrame && qGray(previous) > qGray(row[i]))
+                row[i] = previous;
         }
+        m_rowFrame = (m_rowFrame + 1) % 3;
     }
     update();
 }
